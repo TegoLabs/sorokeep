@@ -28,6 +28,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from helm_render import render  # noqa: E402
 
+import utils.transport
+import utils.session
 SENSITIVE_KEYS = {
     "slackToken", "feeSponsorSecret", "vaultToken", "vault.token",
     "smtpPass", "smtp.pass", "telegramBotToken", "metricsToken",
