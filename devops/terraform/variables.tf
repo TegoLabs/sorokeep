@@ -50,3 +50,20 @@ variable "aws_secrets_manager_arn" {
   type        = string
   default     = ""
 }
+
+variable "sorokeep_ref" {
+  description = "Full commit SHA of TegoLabs/sorokeep to build (default: v1.1.0). Tags and branches are rejected because they can be moved."
+  type        = string
+  default     = "cc8dfaaa758365a701370397d963301194c2e0ea"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.sorokeep_ref))
+    error_message = "The sorokeep_ref value must be a full 40-character commit SHA."
+  }
+}
+
+variable "ssh_cidr_blocks" {
+  description = "CIDR blocks allowed to reach SSH. Empty (the default) leaves port 22 closed."
+  type        = list(string)
+  default     = []
+}

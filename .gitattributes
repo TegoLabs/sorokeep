@@ -1,0 +1,2 @@
+# Runs on Linux hosts: CRLF from a Windows checkout would break the script.
+*.tpl text eol=lf

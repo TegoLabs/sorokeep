@@ -25,11 +25,15 @@ resource "aws_security_group" "sorokeep_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+  # Port 22 stays closed unless ssh_cidr_blocks is set.
+  dynamic "ingress" {
+    for_each = length(var.ssh_cidr_blocks) > 0 ? [1] : []
+    content {
+      from_port   = 22
+      to_port     = 22
+      protocol    = "tcp"
+      cidr_blocks = var.ssh_cidr_blocks
+    }
   }
 }
 
@@ -84,6 +88,7 @@ resource "aws_instance" "sorokeep_daemon" {
     poll_interval           = var.poll_interval
     secret_key_env          = var.secret_key_env
     aws_secrets_manager_arn = var.aws_secrets_manager_arn
+    sorokeep_ref            = var.sorokeep_ref
   })
 
   tags = {
