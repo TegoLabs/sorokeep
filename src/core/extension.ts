@@ -10,7 +10,6 @@ import {
     upsertEntry,
     updateLastCheckedLedger,
     getAverageResourceUsage,
-    getBudget,
     addBudgetSpent,
     countExtensionsInLastHour,
     getAlertConfigsForContract,
@@ -21,6 +20,7 @@ import {
 
 } from "../db/repositories.js";
 import { ChannelAccountPool } from "./channels.js";
+import { currentBillingCycle, getCycleBudget } from "./budget.js";
 import { describeKeySource } from "../utils/keySource.js";
 import { getLogger } from "../logging/index.js";
 import { formatSecretKey } from "../utils/formatting.js";
@@ -95,6 +95,11 @@ export function isRateLimited(
     return count >= limit;
 }
 
+/** Round to the nearest stroop first, so float noise cannot shave one off the limit. */
+function xlmToStroops(xlm: number): number {
+    return Math.floor(Math.round(xlm * 1e9) / 100);
+}
+
 // ─── Public contract ──────────────────────────────────────────────────────────
 
 
@@ -109,6 +114,8 @@ export interface ExtensionResult {
     estimatedFee?: number;
     /** Actual fee charged in stroops (from submitted transaction result). */
     feeCharged?: number;
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
     /** CPU instructions consumed by the transaction. */
 
     cpuInsns?: number;
@@ -189,18 +196,22 @@ export async function simulateExtension(
 
     const client = new StellarRpcClient(contract.network, rpcUrl);
 
-    const footprintHash = computeFootprintHash(entryKeyXdrs);
+    // The fee depends on the target TTL as well as the footprint.
+    const cacheKey = `${computeFootprintHash(entryKeyXdrs)}:${extendToLedgers}`;
     const wasmHash = contract.wasm_hash || "unknown";
 
     let sim;
     try {
         sim = await simulationCache.getSimulation(
-            footprintHash,
+            cacheKey,
             wasmHash,
             contractId,
             async () => {
                 logger.debug(`Cache miss for ${contractId} — running fresh simulation`);
-                return await client.simulateExtension(entryKeyXdrs, extendToLedgers, sourcePublicKey);
+                const fresh = await client.simulateExtension(entryKeyXdrs, extendToLedgers, sourcePublicKey);
+                // Throwing keeps a failed simulation out of the cache.
+                if (fresh.success === false) throw new Error(fresh.error ?? "Simulation failed");
+                return fresh;
             },
         );
     } catch (err: any) {
@@ -233,6 +244,7 @@ export async function extendEntries(
     secretKey: string,
     rpcUrl?: string,
     sponsorSecret?: string,
+    maxFeeStroops?: number,
 ): Promise<ExtensionResult> {
     const contract = getContract(db, contractId);
     if (!contract) {
@@ -259,6 +271,7 @@ export async function extendEntries(
         };
     }
 
+    const feeLimit = maxFeeStroops === undefined ? [] : [maxFeeStroops] as const;
     let txResult;
     try {
         txResult = resolvedSponsorSecret
@@ -267,8 +280,9 @@ export async function extendEntries(
                 extendToLedgers,
                 secretKey,
                 resolvedSponsorSecret,
+                ...feeLimit,
             )
-            : await client.submitExtension(entryKeyXdrs, extendToLedgers, secretKey);
+            : await client.submitExtension(entryKeyXdrs, extendToLedgers, secretKey, ...feeLimit);
     } catch (err: any) {
         logger.warn(`Simulation warning for ${contractId}: ${err.message}`);
         return {
@@ -287,6 +301,8 @@ export async function extendEntries(
             entriesExtended: 0,
             txHash: txResult.txHash || undefined,
             error: txResult.error,
+            feeCharged: txResult.feeCharged,
+            outcomeUnknown: txResult.outcomeUnknown,
         };
     }
 
@@ -308,9 +324,32 @@ export async function extendEntries(
         }
     }
 
-    const freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    let freshTTLs;
+    try {
+        freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    } catch (err: any) {
+        // The extension is already paid for, so it must still be recorded. The
+        // next monitor cycle replaces these expected values with observed ones.
+        logger.warn(`Could not read back TTLs for ${contractId} after extending: ${err.message}`);
+        freshTTLs = {
+            latestLedger: txResult.ledger,
+            entries: entryKeyXdrs.map(entryKeyXdr => ({
+                entryKeyXdr,
+                liveUntilLedgerSeq: txResult.ledger + extendToLedgers,
+                lastModifiedLedgerSeq: txResult.ledger,
+                remainingTTL: extendToLedgers,
+            })),
+        };
+    }
     const entries = getEntriesForContract(db, contractId);
     const entryMap = new Map(entries.map(e => [e.entry_key_xdr, e]));
+
+    // One transaction pays for the whole batch, but history has a row per
+    // entry: split the fee so that summing the rows gives the real total.
+    const recordedEntries = freshTTLs.entries.filter(e => entryMap.has(e.entryKeyXdr)).length;
+    const costPerEntryXlm = txResult.feeCharged !== undefined && recordedEntries > 0
+        ? txResult.feeCharged / 10_000_000 / recordedEntries
+        : null;
 
     const updateDb = db.transaction(() => {
         for (const freshEntry of freshTTLs.entries) {
@@ -327,6 +366,7 @@ export async function extendEntries(
                 old_ttl_ledgers: Math.max(0, oldTTL),
                 new_ttl_ledgers: freshEntry.remainingTTL,
                 tx_hash: txResult.txHash,
+                cost_xlm: costPerEntryXlm,
                 cpu_insns: txResult.cpuInsns,
                 mem_bytes: txResult.memBytes,
                 is_anomaly: isAnomaly,
@@ -380,7 +420,8 @@ export async function runAutoExtensions(
         extensions: [],
     };
 
-    const contracts = getAllContracts(db).filter(c => c.network === network);
+    // Paused contracts must not spend, matching runMonitorCycle's filter.
+    const contracts = getAllContracts(db).filter(c => c.network === network && c.active === 1);
 
     const eligibleContracts = contracts.filter(c => {
         const p = getExtensionPolicy(db, c.id);
@@ -614,7 +655,7 @@ export async function runAutoExtensions(
             );
 
             {
-                const billingCycle = new Date().toISOString().slice(0, 7);
+                const billingCycle = currentBillingCycle();
 
                 // Pool membership takes precedence over the contract's individual
                 // budget (issue #407). Roll the pool over to the current billing
@@ -643,9 +684,11 @@ export async function runAutoExtensions(
                     }
                     return assigned;
                 })();
-                const budget = sharedBudget ? undefined : getBudget(db, contract.id, billingCycle);
+                const budget = sharedBudget ? undefined : getCycleBudget(db, contract.id);
                 let estimatedFeeXlm = 0;
                 let reservedPoolSpend = 0;
+                // Highest fee this transaction may pay, re-checked just before signing.
+                let feeLimitStroops = policy.max_fee_stroops ?? Infinity;
 
                 if (sharedBudget || budget || policy.max_fee_stroops != null) {
                     const { Keypair } = await import("@stellar/stellar-sdk");
@@ -704,6 +747,10 @@ export async function runAutoExtensions(
                             throw new Error(`shared budget pool "${sharedBudget.name}" limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${sharedBudget.monthly_limit_xlm - current.spent_xlm} XLM`);
                         }
                         reservedPoolSpend = estimatedFeeXlm;
+                        const { remaining } = db.prepare(`
+                            SELECT monthly_limit_xlm - spent_xlm AS remaining FROM shared_budget_pools WHERE id = ?
+                        `).get(sharedBudget.id) as { remaining: number };
+                        feeLimitStroops = Math.min(feeLimitStroops, xlmToStroops(remaining + reservedPoolSpend));
                     } else if (budget && budget.spent_xlm + estimatedFeeXlm > budget.limit_xlm) {
                         const budgetEvent = buildBudgetExhaustedAlertEvent({
                             contractId: contract.id,
@@ -723,6 +770,8 @@ export async function runAutoExtensions(
                                 });
                         }
                         throw new Error(`budget limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${budget.limit_xlm - budget.spent_xlm} XLM`);
+                    } else if (budget) {
+                        feeLimitStroops = Math.min(feeLimitStroops, xlmToStroops(budget.limit_xlm - budget.spent_xlm));
                     }
                 }
 
@@ -734,23 +783,27 @@ export async function runAutoExtensions(
                     secretKey,
                     rpcUrl,
                     sponsorSecret,
+                    ...(Number.isFinite(feeLimitStroops) ? [feeLimitStroops] : []),
                 );
 
+                // Failed transactions are charged as well. When the charge is not
+                // known, assume the estimate rather than under-count spending.
+                const mayHaveBeenCharged = extResult.success || extResult.outcomeUnknown === true;
+                const spentXlm = extResult.feeCharged !== undefined
+                    ? extResult.feeCharged / 10000000
+                    : mayHaveBeenCharged ? estimatedFeeXlm : 0;
+                if (sharedBudget) {
+                    // Replace the reservation with what was actually spent.
+                    db.prepare(`
+                        UPDATE shared_budget_pools
+                        SET spent_xlm = MAX(0, spent_xlm + ?), updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ? AND billing_cycle = ?
+                    `).run(spentXlm - reservedPoolSpend, sharedBudget.id, billingCycle);
+                } else if (budget) {
+                    addBudgetSpent(db, contract.id, billingCycle, spentXlm);
+                }
+
                 if (extResult.success) {
-                    const actualFeeXlm = extResult.feeCharged !== undefined ? extResult.feeCharged / 10000000 : estimatedFeeXlm;
-
-                    if (sharedBudget && reservedPoolSpend > 0) {
-                        // True up the reservation to the actual charged fee.
-                        db.prepare(`
-                            UPDATE shared_budget_pools
-                            SET spent_xlm = spent_xlm + ?, updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ? AND billing_cycle = ?
-                        `).run(actualFeeXlm - reservedPoolSpend, sharedBudget.id, billingCycle);
-                        reservedPoolSpend = 0;
-                    } else if (budget && estimatedFeeXlm > 0) {
-                        addBudgetSpent(db, contract.id, billingCycle, actualFeeXlm);
-                    }
-
                     if (!extResult.txHash || extResult.ledger == null) {
                         result.errors.push(
                             `Contract ${contract.id}: Extension succeeded but RPC returned no txHash or ledger`,
@@ -768,14 +821,6 @@ export async function runAutoExtensions(
                         });
                     }
                 } else {
-                    if (sharedBudget && reservedPoolSpend > 0) {
-                        // Extension failed after the fee was reserved — give it back.
-                        db.prepare(`
-                            UPDATE shared_budget_pools
-                            SET spent_xlm = MAX(0, spent_xlm - ?), updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ? AND billing_cycle = ?
-                        `).run(reservedPoolSpend, sharedBudget.id, billingCycle);
-                    }
                     result.errors.push(
                         `Contract ${contract.id}: Extension failed — ${extResult.error}`,
                     );
@@ -863,6 +908,7 @@ export async function restoreEntries(
             entriesRestored: 0,
             txHash: txResult.txHash || undefined,
             error: txResult.error,
+            feeCharged: txResult.feeCharged,
         };
     }
 

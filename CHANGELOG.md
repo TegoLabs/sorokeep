@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
 
 ### Changed
+- Upgrade stellar-sdk to 16.4.1: earlier versions cannot decode protocol 30, which testnet and mainnet now run
+- Budgets run per calendar month (UTC) everywhere; `budget status` and the budget metric previously used the last 30 days
+- `guard --max-fee none` removes a fee ceiling; leaving `--max-fee` out now keeps the current one
 - `guard --tag` now requires `--auto-extend` or `--disable`; previously it enabled auto-extension without being asked
 - Widen channel_type CHECK constraints for pluggable alert channels
 - Source dispatcher's default channel map from the registry
@@ -29,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- `budget set` limits are now enforced. They were saved but never checked, so **limits you set earlier take effect after upgrading**
+- Extension costs are recorded from the fee the network charged; they were always empty, so spending showed as 0
+- Fees of failed, timed-out, manual and restore transactions count against the budget
+- The fee is re-checked against the ceiling and remaining budget just before signing
+- `pause` also stops auto-extension, not only monitoring
+- A failed simulation is reported as a failure instead of success with a zero fee, and `guard --dry-run` exits 1
+- Fee estimates are no longer reused across different target TTLs
+- The hourly rate limit counts transactions instead of entries
+- Sponsored (fee-bump) transactions no longer bid several times the required fee
+- `clone-config` and `guard export`/`import` keep the fee ceiling
 - CRLF-unsafe comment-stripping regex
 - Channel_type live migration for existing databases
 - Release workflow to use tag-based version detection

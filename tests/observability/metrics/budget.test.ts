@@ -43,7 +43,7 @@ describe("sorokeep_budget_remaining_xlm", () => {
         db.prepare(`
             INSERT INTO extension_history
                 (contract_id, contract_entry_id, old_ttl_ledgers, new_ttl_ledgers, tx_hash, cost_xlm, executed_at_ledger, executed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '-1 day'))
+            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         `).run(CONTRACT_WITH_BUDGET, entryId, 100, 200, "tx1", 30, 1000);
 
         aggregateDailyCostSnapshots(db);
@@ -71,7 +71,7 @@ describe("sorokeep_budget_remaining_xlm", () => {
         db.prepare(`
             INSERT INTO extension_history
                 (contract_id, contract_entry_id, old_ttl_ledgers, new_ttl_ledgers, tx_hash, cost_xlm, executed_at_ledger, executed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '-1 day'))
+            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         `).run(CONTRACT_WITH_BUDGET, entryId, 100, 200, "tx1", 60, 1000);
 
         aggregateDailyCostSnapshots(db);

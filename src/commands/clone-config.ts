@@ -44,6 +44,8 @@ export function registerCloneConfigCommand(program: Command): void {
           extend_when_below_ledgers: sourcePolicy.extend_when_below_ledgers,
           keypair_public: sourcePolicy.keypair_public ?? undefined,
           keypair_source: sourcePolicy.keypair_source ?? undefined,
+          max_fee_stroops: sourcePolicy.max_fee_stroops,
+          predictive_cycles: sourcePolicy.predictive_cycles,
         });
         guardMessage = targetPolicy
           ? "Overwrote existing guard policy on target."

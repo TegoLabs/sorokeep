@@ -124,11 +124,16 @@ export class SimulationCacheManager {
      * 
      * Call this immediately after a successful extension transaction to ensure
      * the next simulation does not use stale data (the entry's TTL just changed).
+     * Clears the footprint for every target TTL (`<footprintHash>:<target>` keys).
      * 
      * @param footprintHash - The footprint hash of the entry that was extended
      */
     invalidate(footprintHash: string): void {
-        this.cache.delete(footprintHash);
+        for (const key of this.cache.keys()) {
+            if (key === footprintHash || key.startsWith(`${footprintHash}:`)) {
+                this.cache.delete(key);
+            }
+        }
     }
 
     /**

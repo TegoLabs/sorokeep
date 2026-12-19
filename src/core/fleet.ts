@@ -51,7 +51,7 @@ export function applyGuardPolicyByTag(
                 extend_when_below_ledgers: policy.extend_when_below_ledgers,
                 keypair_public: policy.keypair_public,
                 keypair_source: policy.keypair_source,
-                max_fee_stroops: policy.max_fee_stroops ?? null,
+                max_fee_stroops: policy.max_fee_stroops,
             });
             results.push({
                 contractId: contract.id,

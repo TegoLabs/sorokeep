@@ -8,6 +8,7 @@ import { rollbackExtensionPolicy, listPolicyHistory } from "../db/guard_policy_h
 import { getPreset, PRESET_NAMES } from "../core/guard-presets.js";
 import { simulateExtension, extendEntries, resolveSecretKey } from "../core/extension.js";
 import { applyGuardPolicyByTag } from "../core/fleet.js";
+import { trackSpend } from "../core/budget.js";
 import { getExtensionCosts } from "../core/costs.js";
 import { formatContractID, formatTimeToCloseLedger, formatBytes, formatCpuInsns, printOutput, validateContractId, convertLedgerCloseTimeToSeconds } from "../utils/formatting.js";
 import { describeKeySource } from "../utils/keySource.js";
@@ -34,6 +35,8 @@ export interface ExportedExtensionPolicy {
     extend_when_below_ledgers: number;
     keypair_public: string | null;
     keypair_source: string | null;
+    /** Present only when a ceiling is set. */
+    max_fee_stroops?: number;
 }
 
 /**
@@ -54,6 +57,7 @@ export function exportExtensionPolicy(db: Database.Database, contractId: string)
         extend_when_below_ledgers: policy.extend_when_below_ledgers,
         keypair_public: policy.keypair_public,
         keypair_source: policy.keypair_source,
+        ...(policy.max_fee_stroops != null && { max_fee_stroops: policy.max_fee_stroops }),
     };
 }
 
@@ -94,6 +98,13 @@ export function importExtensionPolicy(
         throw new Error("extend_when_below_ledgers must be less than target_ttl_ledgers");
     }
 
+    if (
+        exported.max_fee_stroops != null &&
+        (!Number.isSafeInteger(exported.max_fee_stroops) || exported.max_fee_stroops < 0)
+    ) {
+        throw new Error("max_fee_stroops must be a non-negative integer");
+    }
+
     const hasPublic = exported.keypair_public !== null && exported.keypair_public !== undefined;
     const hasSource = exported.keypair_source !== null && exported.keypair_source !== undefined;
 
@@ -122,6 +133,7 @@ export function importExtensionPolicy(
         extend_when_below_ledgers: exported.extend_when_below_ledgers,
         keypair_public: exported.keypair_public ?? undefined,
         keypair_source: exported.keypair_source ?? undefined,
+        max_fee_stroops: exported.max_fee_stroops,
     });
 }
 
@@ -642,7 +654,7 @@ export function registerGuardCommand(program: Command): void {
         .option("--keypair <secret>", "Stellar secret key for signing extension transactions")
         .option("--keypair-env <var>", "Environment variable containing the secret key")
         .option("--keypair-vault <path>", "HashiCorp Vault secret path (e.g. secret/data/stellar/mykey)")
-        .option("--max-fee <stroops>", "Maximum fee ceiling for a single extension transaction, in stroops")
+        .option("--max-fee <stroops>", "Maximum fee for a single extension transaction, in stroops ('none' removes it; omitted keeps the current one)")
         .option("--auto-extend", "Enable auto-extension (the daemon will extend automatically)")
         .option("--predictive <cycles>", "Enable predictive mode: extend N cycles before threshold is projected to be crossed (requires --auto-extend)")
         .option("--dry-run", "Simulate the extension without submitting")
@@ -724,8 +736,10 @@ export function registerGuardCommand(program: Command): void {
                 const isValidLedgerCount = (raw: string, value: number): boolean =>
                     /^\d+$/.test(raw) && Number.isSafeInteger(value) && value > 0;
 
-                let maxFee: number | undefined;
-                if (options.maxFee !== undefined) {
+                let maxFee: number | null | undefined;
+                if (options.maxFee === "none") {
+                    maxFee = null;
+                } else if (options.maxFee !== undefined) {
                     maxFee = Number(options.maxFee);
                     if (!/^\d+$/.test(options.maxFee) || !Number.isSafeInteger(maxFee) || maxFee < 0) {
                         if (options.json) {
@@ -770,6 +784,9 @@ export function registerGuardCommand(program: Command): void {
                     process.exit(1);
                 }
 
+                const effectiveMaxFee =
+                    (maxFee === undefined ? getExtensionPolicy(db, contractId!)?.max_fee_stroops : maxFee) ?? undefined;
+
                 // Handle --disable
                 if (options.disable) {
                     upsertExtensionPolicy(db, {
@@ -780,7 +797,7 @@ export function registerGuardCommand(program: Command): void {
                         max_fee_stroops: maxFee,
                     });
                     if (options.json) {
-                        printOutput({ success: true, contractId, mode: "disabled", policy: { enabled: false, target_ttl_ledgers: targetTTL, extend_when_below_ledgers: threshold, max_fee_stroops: maxFee } }, true);
+                        printOutput({ success: true, contractId, mode: "disabled", policy: { enabled: false, target_ttl_ledgers: targetTTL, extend_when_below_ledgers: threshold, max_fee_stroops: effectiveMaxFee } }, true);
                         return;
                     }
                     console.log(chalk.yellow(`Auto-extension disabled for ${contract.name ?? formatContractID(contractId!)}`));
@@ -855,15 +872,15 @@ export function registerGuardCommand(program: Command): void {
                     });
 
                     if (options.json) {
-                        printOutput({ success: true, contractId, mode: "auto-extend", policy: { enabled: true, target_ttl_ledgers: targetTTL, extend_when_below_ledgers: threshold, keypair_source: keypairSource, keypair_public: kp.publicKey(), max_fee_stroops: maxFee, predictive_cycles: predictiveCycles } }, true);
+                        printOutput({ success: true, contractId, mode: "auto-extend", policy: { enabled: true, target_ttl_ledgers: targetTTL, extend_when_below_ledgers: threshold, keypair_source: keypairSource, keypair_public: kp.publicKey(), max_fee_stroops: effectiveMaxFee, predictive_cycles: predictiveCycles } }, true);
                         return;
                     }
 
                     console.log(chalk.green(`\nAuto-extension enabled for ${contract.name ?? formatContractID(contractId!)}`));
                     console.log(`  Target TTL:  ${targetTTL.toLocaleString()} ledgers (${formatTimeToCloseLedger(targetTTL)})`);
                     console.log(`  Threshold:   ${threshold.toLocaleString()} ledgers (${formatTimeToCloseLedger(threshold)})`);
-                    if (maxFee !== undefined) {
-                        console.log(`  Max Fee:     ${maxFee.toLocaleString()} stroops`);
+                    if (effectiveMaxFee !== undefined) {
+                        console.log(`  Max Fee:     ${effectiveMaxFee.toLocaleString()} stroops`);
                     }
                     console.log(`  Funded by:   ${kp.publicKey().slice(0, 8)}...${kp.publicKey().slice(-4)}`);
                     if (predictiveCycles > 0) {
@@ -933,6 +950,7 @@ export function registerGuardCommand(program: Command): void {
                         }
                          spinner?.fail(chalk.red(`Simulation failed: ${result.error}`));
                          handleRpcUnreachableError(result.error);
+                         process.exit(1);
                      }
                      return;
 
@@ -951,13 +969,13 @@ export function registerGuardCommand(program: Command): void {
                     }
 
                     const spinner = !options.json ? ora("Extending TTL...").start() : undefined;
-                    const result = await extendEntries(
+                    const result = await trackSpend(db, contractId!, () => extendEntries(
                         db,
                         contractId!,
                         entries.map(e => e.entry_key_xdr),
                         targetTTL,
                         secretKey,
-                    );
+                    ));
 
                     if (result.success) {
                         if (options.json) {
@@ -1109,8 +1127,10 @@ async function applyGuardPolicyToTag(
         return;
     }
 
-    let maxFee: number | undefined;
-    if (options.maxFee !== undefined) {
+    let maxFee: number | null | undefined;
+    if (options.maxFee === "none") {
+        maxFee = null;
+    } else if (options.maxFee !== undefined) {
         maxFee = Number(options.maxFee);
         if (!/^\d+$/.test(options.maxFee) || !Number.isSafeInteger(maxFee) || maxFee < 0) {
             if (options.json) {

@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { getDatabase } from "../db/database.js";
+import { getContract } from "../db/repositories.js";
 import { setContractBudget, getMonthlySpendProgress } from "../core/budget.js";
 import { formatContractID, validateContractId } from "../utils/formatting.js";
 
@@ -19,6 +20,12 @@ export function registerBudgetCommand(program: Command): void {
             if (isNaN(options.limit) || options.limit < 0) {
                 console.log(chalk.red("Invalid limit. Must be a positive number."));
                 process.exit(1);
+            }
+
+            if (!getContract(db, options.contract)) {
+                console.log(chalk.red(`Contract ${formatContractID(options.contract)} not found. Run 'sorokeep watch' first.`));
+                process.exit(1);
+                return;
             }
 
             setContractBudget(db, options.contract, options.limit);

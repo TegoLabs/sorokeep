@@ -345,6 +345,7 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
   extend_when_below_ledgers: number;
   keypair_public?: string;
   keypair_source?: string;
+  /** Fee ceiling per transaction. Omitted = preserve the existing value; null = remove it. */
   max_fee_stroops?: number | null;
   /** Daemon cycles ahead to project TTL crossing (issue #492). Omitted = preserve the existing value (0 for a new policy). */
   predictive_cycles?: number;
@@ -352,12 +353,12 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
   assertStorableKeySource(policy.keypair_source);
 
   db.transaction(() => {
-    // predictive_cycles is set independently via --predictive; callers updating
-    // other fields (e.g. --disable, --auto-extend) omit it and must not
-    // silently reset it back to 0.
+    // predictive_cycles and max_fee_stroops have their own flags; callers
+    // updating other fields (e.g. --disable, --auto-extend) omit them and must
+    // not silently reset them.
     const existing = db.prepare(
-      "SELECT predictive_cycles FROM extension_policies WHERE contract_id = ?",
-    ).get(policy.contract_id) as { predictive_cycles: number } | undefined;
+      "SELECT predictive_cycles, max_fee_stroops FROM extension_policies WHERE contract_id = ?",
+    ).get(policy.contract_id) as { predictive_cycles: number; max_fee_stroops: number | null } | undefined;
 
     const row = {
       contract_id: policy.contract_id,
@@ -366,7 +367,9 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
       extend_when_below_ledgers: policy.extend_when_below_ledgers,
       keypair_public: policy.keypair_public ?? null,
       keypair_source: policy.keypair_source ?? null,
-      max_fee_stroops: policy.max_fee_stroops ?? null,
+      max_fee_stroops: policy.max_fee_stroops === undefined
+        ? existing?.max_fee_stroops ?? null
+        : policy.max_fee_stroops,
       predictive_cycles: policy.predictive_cycles ?? existing?.predictive_cycles ?? 0,
     };
 
@@ -1079,11 +1082,12 @@ export function getFleetCostRollup(
  *
  * @param db - The SQLite database connection.
  * @param contractId - The contract to check.
- * @returns The number of extensions recorded in the last 60 minutes.
+ * @returns The number of transactions in the last 60 minutes. History has a row
+ *          per entry, so a transaction covering several entries counts once.
  */
 export function countExtensionsInLastHour(db: Database.Database, contractId: string): number {
     const row = db.prepare(`
-        SELECT COUNT(*) AS cnt
+        SELECT COUNT(DISTINCT tx_hash) AS cnt
         FROM extension_history
         WHERE contract_id = ?
           AND datetime(executed_at) >= datetime('now', '-1 hour')

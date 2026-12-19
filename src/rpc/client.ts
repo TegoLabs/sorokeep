@@ -174,7 +174,7 @@ interface SendTransactionErrorResult {
  * intentionally — `extractResourceCosts` expects a raw base64 string. */
 interface GetTransactionRawFields {
     resultMetaXdr?: string;
-    feeCharged?: string | number;
+    resultXdr?: xdr.TransactionResult | string;
     ledger?: number;
     latestLedger?: number;
 }
@@ -355,8 +355,34 @@ export interface SubmitTransactionResult {
     cpuInstructions?: number;
     memoryBytes?: number;
     minResourceFee?: number;
-    /** Actual fee charged in stroops, parsed from the transaction result. */
+    /** Actual fee charged in stroops, parsed from the transaction result. Failed transactions are charged too. */
     feeCharged?: number;
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
+}
+
+/** Read the charged fee from a transaction result, which is the only place the RPC reports it. */
+function parseFeeCharged(resultXdr: xdr.TransactionResult | string | undefined): number | undefined {
+    if (!resultXdr) return undefined;
+    try {
+        const result = typeof resultXdr === "string"
+            ? xdr.TransactionResult.fromXDR(resultXdr, "base64")
+            : resultXdr;
+        return Number(result.feeCharged().toString());
+    } catch (error) {
+        logger.warn("Could not read the charged fee from the transaction result", error);
+        return undefined;
+    }
+}
+
+/** Last check before signing: the fee may have risen since the caller's own estimate. */
+function assertFeeWithinLimit(feeStroops: string, maxFeeStroops: number | undefined): void {
+    // Written as !(fee <= max) so an unreadable fee (NaN) is refused, not let through.
+    if (maxFeeStroops !== undefined && !(Number(feeStroops) <= maxFeeStroops)) {
+        throw new Error(
+            `Transaction fee (${feeStroops} stroops) exceeds the allowed maximum (${maxFeeStroops} stroops); not submitted`,
+        );
+    }
 }
 
 export function extractResourceCosts(resultMetaXdrBase64: string): { cpuInstructions: number, memoryBytes: number } | null {
@@ -887,6 +913,7 @@ export class StellarRpcClient {
         entryKeyXdrs: string[],
         extendToLedgers: number,
         secretKey: string,
+        maxFeeStroops?: number,
     ): Promise<SubmitTransactionResult> {
         const passphrase = await this.getNetworkPassphrase();
         const keypair = Keypair.fromSecret(secretKey);
@@ -910,6 +937,7 @@ export class StellarRpcClient {
         assertSimulationSuccess(sim);
 
         const prepared = rpc.assembleTransaction(tx, sim).build();
+        assertFeeWithinLimit(prepared.fee, maxFeeStroops);
         prepared.sign(keypair);
         const sendResult = await this.server.sendTransaction(prepared);
 
@@ -922,6 +950,7 @@ export class StellarRpcClient {
                     return { success: false, txHash: "", ledger: 0, cpuInsns: 0, memBytes: 0, error: retrySim.error ?? "Simulation failed on retry" };
                 }
                 const retryPrepared = rpc.assembleTransaction(retryTx, retrySim).build();
+                assertFeeWithinLimit(retryPrepared.fee, maxFeeStroops);
                 retryPrepared.sign(keypair);
                 const retrySendResult = await this.server.sendTransaction(retryPrepared);
                 if (retrySendResult.status === "ERROR") {
@@ -961,6 +990,7 @@ export class StellarRpcClient {
         extendToLedgers: number,
         secretKey: string,
         sponsorSecretKey: string,
+        maxFeeStroops?: number,
     ): Promise<SubmitTransactionResult> {
         const passphrase = await this.getNetworkPassphrase();
         const keypair = Keypair.fromSecret(secretKey);
@@ -990,10 +1020,13 @@ export class StellarRpcClient {
             prepared.sign(keypair);
             const feeBump = TransactionBuilder.buildFeeBumpTransaction(
                 sponsorKeypair,
-                (parseInt(prepared.fee, 10) + 10000).toString(),
+                // Inclusion bid per operation. The SDK adds the resource fee itself,
+                // so including prepared.fee here would count it several times.
+                "10000",
                 prepared,
                 passphrase
             );
+            assertFeeWithinLimit(feeBump.fee, maxFeeStroops);
             feeBump.sign(sponsorKeypair);
             return feeBump;
         };
@@ -1206,7 +1239,16 @@ export class StellarRpcClient {
         intervalMs = 1000,
     ): Promise<SubmitTransactionResult> {
         for (let i = 0; i < maxAttempts; i++) {
-            const txResponse = await this.withRateLimit(() => this.server.getTransaction(txHash));
+            let txResponse;
+            try {
+                txResponse = await this.withRateLimit(() => this.server.getTransaction(txHash));
+            } catch (error) {
+                // The transaction is already submitted: giving up here would
+                // lose track of money that may have been spent.
+                logger.warn(`Polling ${txHash} failed, retrying`, error);
+                await new Promise(resolve => setTimeout(resolve, intervalMs));
+                continue;
+            }
 
             if (txResponse.status === "SUCCESS") {
                 const resultMetaXdr = (txResponse as unknown as GetTransactionRawFields).resultMetaXdr;
@@ -1226,8 +1268,7 @@ export class StellarRpcClient {
                     }
                 }
 
-                const rawFee = (txResponse as unknown as GetTransactionRawFields).feeCharged;
-                const feeCharged = rawFee !== undefined ? Number(rawFee) : undefined;
+                const feeCharged = parseFeeCharged((txResponse as unknown as GetTransactionRawFields).resultXdr);
 
                 return {
                     success: true,
@@ -1245,6 +1286,7 @@ export class StellarRpcClient {
                     txHash,
                     ledger: (txResponse as unknown as GetTransactionRawFields).ledger ?? txResponse.latestLedger,
                     error: "Transaction failed on-chain",
+                    feeCharged: parseFeeCharged((txResponse as unknown as GetTransactionRawFields).resultXdr),
                 };
             }
 
@@ -1256,6 +1298,7 @@ export class StellarRpcClient {
             txHash,
             ledger: 0,
             error: `Transaction polling timed out after ${maxAttempts} attempts`,
+            outcomeUnknown: true,
         };
     }
 

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { registerBudgetCommand } from "../../src/commands/budget";
 import { Command } from "commander";
 import * as dbLib from "../../src/db/database";
+import * as repos from "../../src/db/repositories";
 import * as budgetModule from "../../src/core/budget";
 import Database from "better-sqlite3";
 
@@ -29,12 +30,24 @@ describe("Budget Command CLI", () => {
     describe("set", () => {
         it("should write budget configuration to DB", () => {
             const setSpy = vi.spyOn(budgetModule, "setContractBudget").mockImplementation(() => {});
+            vi.spyOn(repos, "getContract").mockReturnValue({ id: "C123" } as any);
             
             program.parse(["node", "test", "budget", "set", "--contract", "C123", "--limit", "500"]);
 
             expect(setSpy).toHaveBeenCalledWith(expect.anything(), "C123", 500);
             expect(mockLog).toHaveBeenCalledWith(expect.stringContaining("Budget set to 500 XLM"));
         });
+    });
+
+    it("set reports an unregistered contract instead of crashing", () => {
+        const setSpy = vi.spyOn(budgetModule, "setContractBudget").mockImplementation(() => {});
+        vi.spyOn(repos, "getContract").mockReturnValue(undefined);
+
+        program.parse(["node", "test", "budget", "set", "--contract", "C123", "--limit", "500"]);
+
+        expect(mockExit).toHaveBeenCalledWith(1);
+        expect(setSpy).not.toHaveBeenCalled();
+        expect(mockLog).toHaveBeenCalledWith(expect.stringContaining("not found"));
     });
 
     describe("status", () => {
