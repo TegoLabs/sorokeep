@@ -102,6 +102,11 @@ export function registerStatusCommand(program: Command): void {
                 for (const entry of status.entries) {
                     const paddedLabel = entry.label.padEnd(maxLabelLen);
 
+                    if (entry.status === "missing") {
+                        console.log(`  ${paddedLabel}  TTL: ${chalk.bold.red("NOT FOUND on the network")}`);
+                        continue;
+                    }
+
                     if (entry.status === "unknown") {
                         console.log(`  ${paddedLabel}  TTL: ${chalk.dim("unknown")}`);
                         continue;

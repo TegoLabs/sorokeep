@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS contract_entries (
     discovery_source TEXT NOT NULL DEFAULT 'deterministic' CHECK(discovery_source IN ('deterministic', 'manual', 'instance_scan', 'footprint', 'introspection')),
     first_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_checked_at DATETIME,
+    missing_since_ledger INTEGER,
     UNIQUE(contract_id, entry_key_xdr)
 );
 
@@ -90,7 +91,9 @@ CREATE TABLE IF NOT EXISTS alerts_fired (
     resolved_at TEXT,
     delivered INTEGER NOT NULL DEFAULT 0,
     delivered_at TEXT,
-    retry_count INTEGER NOT NULL DEFAULT 0
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT 'low_ttl',
+    last_attempt_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_fired_undelivered

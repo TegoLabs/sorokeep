@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { getUndeliveredAlerts, markAlertDelivered, incrementRetryCount, MAX_RETRY_COUNT } from "../db/repositories.js";
+import { getUndeliveredAlerts, hasUnresolvedAlert, markAlertDelivered, incrementRetryCount, MAX_RETRY_COUNT } from "../db/repositories.js";
 import { buildAlertEvent, type AlertEvent, type AlertChannel } from "./types.js";
 import { registerBuiltinChannels } from "./builtins.js";
 import { listAlertChannels } from "./registry.js";
@@ -107,7 +107,7 @@ export async function deliverPendingAlerts(
         const channelDef = getAlertChannel(alert.channelType);
         const maxRetries = channelDef?.maxRetries ?? MAX_RETRY_COUNT;
 
-        if (alert.retryCount >= maxRetries) {
+        if (alert.retryCount >= maxRetries && !alert.slowRetryDue) {
             // Already abandoned in a previous cycle, but DB query still fetched it 
             // because DB uses the global MAX_RETRY_COUNT. Just ignore it.
             continue;
@@ -137,8 +137,8 @@ export async function deliverPendingAlerts(
             }
         }
 
-        const event = buildAlertEvent({
-            type: "threshold_crossed",
+        const details = {
+            reason: alert.reason,
             contractId: alert.contractId,
             contractName: alert.contractName,
             network: alert.network,
@@ -148,7 +148,8 @@ export async function deliverPendingAlerts(
             configuredLedgers: alert.thresholdLedgers,
             remainingTTL: alert.remainingTTL,
             firedAtLedger: alert.firedAtLedger,
-        });
+        };
+        const event = buildAlertEvent({ ...details, type: "threshold_crossed" });
 
         const deliveryStart = process.hrtime.bigint();
         try {
@@ -156,6 +157,16 @@ export async function deliverPendingAlerts(
             if (!channel) throw new Error(`Unknown channel type: ${alert.channelType}`);
             await channel.send(alert.channelTarget, event, alert.webhookSecret);
             markAlertDelivered(db, alert.alertFiredId);
+            if (alert.resolved && !hasUnresolvedAlert(db, alert.alertConfigId, alert.entryId)) {
+                // Its recovery notice went out before this, so repeat it: otherwise
+                // the late alert would stay open in tools such as PagerDuty.
+                const recovery = buildAlertEvent({
+                    ...details,
+                    type: "alert_resolved",
+                    remainingTTL: alert.currentTTL ?? alert.remainingTTL,
+                });
+                await deliverSingleAlert(alert.channelType, alert.channelTarget, recovery, alert.webhookSecret, channels);
+            }
             result.delivered++;
             alertsDeliveredTotal.inc({ channel_type: alert.channelType });
             logger.info(
@@ -169,11 +180,13 @@ export async function deliverPendingAlerts(
             incrementRetryCount(db, alert.alertFiredId);
             const nextRetry = alert.retryCount + 1;
 
-            if (nextRetry >= maxRetries) {
+            if (nextRetry > maxRetries) {
+                logger.warn(`Alert still undeliverable, next try in an hour — id: ${alert.alertFiredId}, channel: ${alert.channelType}, error: ${message}`);
+            } else if (nextRetry === maxRetries) {
                 result.abandoned++;
                 alertsAbandonedTotal.inc({ channel_type: alert.channelType });
                 logger.error(
-                    `Alert abandoned after ${MAX_RETRY_COUNT} retries — id: ${alert.alertFiredId}, channel: ${alert.channelType}, error: ${message}`,
+                    `Alert abandoned after ${maxRetries} retries, then retried hourly while the problem lasts — id: ${alert.alertFiredId}, channel: ${alert.channelType}, error: ${message}`,
                 );
             } else {
                 logger.warn(

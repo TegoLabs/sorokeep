@@ -9,7 +9,8 @@ import {
 import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
 import { ledgersToMilliseconds } from "../utils/ledger.js";
 
-export type EntryTTLStatus = TTLStatus | "unknown";
+/** `missing`: the network does not return the entry although its TTL should still be running. */
+export type EntryTTLStatus = TTLStatus | "missing" | "unknown";
 
 export type ContractStatusEntry = {
     label: string;
@@ -63,14 +64,14 @@ function mapEntryStatus(
             liveUntilLedger,
             remainingTTL: null,
             approximateTimeRemaining: null,
-            status: "unknown",
+            status: entry.missing_since_ledger != null ? "missing" : "unknown",
             projectedCrossingLedger: null,
             projectedCrossingAt: null,
         };
     }
 
     const remainingTTL = liveUntilLedger - lastCheckedLedger;
-    const status = classifyTTL(remainingTTL);
+    const status = entry.missing_since_ledger != null && remainingTTL >= 0 ? "missing" : classifyTTL(remainingTTL);
 
     // Compute projected crossing if a threshold is configured and enough samples exist.
     let projectedCrossingLedger: number | null = null;

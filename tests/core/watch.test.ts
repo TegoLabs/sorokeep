@@ -248,7 +248,9 @@ describe("watchContract - Deep Coverage Suite", () => {
         expect(result.wasmWarning).toContain("not found");
 
         const entries = getEntriesForContract(db, VALID_CID);
-        expect(entries).toHaveLength(1); // Only instance stored
+        // Still watched, so the monitor alerts on it.
+        expect(entries).toHaveLength(2);
+        expect(entries.find(e => e.entry_type === "wasm")!.missing_since_ledger).toBe(MOCK_LEDGER);
     });
 
     it("supports discovery of manual storage keys during initial watch", async () => {
@@ -434,6 +436,17 @@ describe("watchContract - Deep Coverage Suite", () => {
         const contract = getContract(db, VALID_CID);
         expect(contract!.network).toBe("mainnet");
         warnSpy.mockRestore();
+    });
+
+    it("keeps the name, tags and pause of a contract that is watched again", async () => {
+        mockGetContractInstanceEntry.mockResolvedValue({
+            entryKeyXdr: "instance-key", latestLedger: 100, liveUntilLedgerSeq: 1000, remainingTTL: 900,
+        });
+        await watchContract(db, { contractId: VALID_CID, network: "testnet", name: "vault" });
+        db.prepare("UPDATE contracts SET tags = 'prod', active = 0").run();
+
+        await watchContract(db, { contractId: VALID_CID, network: "testnet", forceRefresh: true });
+        expect(getContract(db, VALID_CID)).toMatchObject({ name: "vault", tags: "prod", active: 0 });
     });
 
     it("skips WASM discovery when noIntrospection is true", async () => {

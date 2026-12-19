@@ -113,8 +113,19 @@ export function registerDaemonCommand(program: Command): void {
                             `${result.alertsResolved} resolved`,
                         ];
 
-                        if (result.errors.length > 0) {
-                            parts.push(chalk.red(`${result.errors.length} error(s)`));
+                        if (result.extensionsTriggered > 0) {
+                            parts.push(chalk.green(`${result.extensionsTriggered} extended`));
+                        }
+                        if (result.entriesExpired > 0) {
+                            parts.push(chalk.red(`${result.entriesExpired} EXPIRED`));
+                        }
+                        if (result.entriesMissing > 0) {
+                            parts.push(chalk.red(`${result.entriesMissing} NOT FOUND`));
+                        }
+
+                        const errorCount = result.errors.length + result.extensionErrors.length;
+                        if (errorCount > 0) {
+                            parts.push(chalk.red(`${errorCount} error(s)`));
                         }
 
                         console.log(

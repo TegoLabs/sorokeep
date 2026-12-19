@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import type { TTLAlertReason } from "../alerts/types.js";
 import { assertStorableKeySource } from "../utils/keySource.js";
 
 export interface Contract {
@@ -26,6 +27,8 @@ export interface ContractEntry {
     discovery_source: "deterministic" | "manual" | "instance_scan" | "footprint" | "introspection";
     first_seen_at: Date;
     last_checked_at: Date | null;
+    /** Ledger at which the network stopped returning this entry; null while it is live. */
+    missing_since_ledger: number | null;
 }
 
 export interface ExtensionPolicy {
@@ -321,7 +324,8 @@ export function upsertEntry(db: Database.Database, entry: {
     ON CONFLICT(contract_id, entry_key_xdr) DO UPDATE SET
       live_until_ledger = @live_until_ledger,
       last_modified_ledger = @last_modified_ledger,
-      last_checked_at = datetime('now')
+      last_checked_at = datetime('now'),
+      missing_since_ledger = NULL
   `).run({
     contract_id: entry.contract_id,
     entry_key_xdr: entry.entry_key_xdr,
@@ -331,6 +335,15 @@ export function upsertEntry(db: Database.Database, entry: {
     last_modified_ledger: entry.last_modified_ledger ?? null,
     discovery_source: entry.discovery_source ?? "deterministic",
   });
+}
+
+/** Record that the network did not return an entry. Its last known TTL is kept. */
+export function markEntryMissing(db: Database.Database, entryId: number, ledger: number): void {
+  db.prepare(`
+    UPDATE contract_entries
+    SET missing_since_ledger = COALESCE(missing_since_ledger, ?), last_checked_at = datetime('now')
+    WHERE id = ?
+  `).run(ledger, entryId);
 }
 
 export function getEntriesForContract(db: Database.Database, contractId: string): ContractEntry[] {
@@ -568,40 +581,48 @@ export function recordAlertFired(db: Database.Database, alert: {
   ttl_at_fire: number;
   channel_type?: string;
   channel_target?: string;
+  reason?: TTLAlertReason;
 }): void {
   db.prepare(`
-    INSERT INTO alerts_fired (alert_config_id, contract_entry_id, fired_at_ledger, ttl_at_fire, channel_type, channel_target)
-    VALUES (@alert_config_id, @contract_entry_id, @fired_at_ledger, @ttl_at_fire, @channel_type, @channel_target)
+    INSERT INTO alerts_fired (alert_config_id, contract_entry_id, fired_at_ledger, ttl_at_fire, channel_type, channel_target, reason)
+    VALUES (@alert_config_id, @contract_entry_id, @fired_at_ledger, @ttl_at_fire, @channel_type, @channel_target, @reason)
   `).run({
     ...alert,
     channel_type: alert.channel_type ?? null,
-    channel_target: alert.channel_target ?? null
+    channel_target: alert.channel_target ?? null,
+    reason: alert.reason ?? "low_ttl",
   });
 }
 
-export function hasUnresolvedAlert(db: Database.Database, alertConfigId: number, entryId: number): boolean {
-  const row = db.prepare(`
-    SELECT 1 FROM alerts_fired
+/** Whether an alert is open, optionally only counting the given reasons. */
+export function hasUnresolvedAlert(
+  db: Database.Database,
+  alertConfigId: number,
+  entryId: number,
+  reasons?: readonly TTLAlertReason[],
+): boolean {
+  const open = db.prepare(`
+    SELECT DISTINCT reason FROM alerts_fired
     WHERE alert_config_id = ? AND contract_entry_id = ? AND resolved = 0
-    LIMIT 1
-  `).get(alertConfigId, entryId) as { 1: number } | undefined;
-  return row !== undefined;
+  `).pluck().all(alertConfigId, entryId) as TTLAlertReason[];
+  return reasons ? open.some(reason => reasons.includes(reason)) : open.length > 0;
 }
 
-export function resolveAlerts(db: Database.Database, entryId: number, alertConfigId: number): number[] {
-  const rows = db.prepare(`
-    SELECT alert_config_id FROM alerts_fired
-    WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0
-  `).all(entryId, alertConfigId) as { alert_config_id: number }[];
-
-  if (rows.length > 0) {
-    db.prepare(`
-      UPDATE alerts_fired SET resolved = 1, resolved_at = datetime('now')
-      WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0
-    `).run(entryId, alertConfigId);
-  }
-
-  return rows.map(r => r.alert_config_id);
+/**
+ * Close the open alerts of one config for an entry, optionally only those with
+ * the given reasons. Returns the number of alert rows closed (one per target).
+ */
+export function resolveAlerts(
+  db: Database.Database,
+  entryId: number,
+  alertConfigId: number,
+  reasons?: readonly TTLAlertReason[],
+): number {
+  const filter = reasons ? ` AND reason IN (${reasons.map(() => "?").join(", ")})` : "";
+  return db.prepare(`
+    UPDATE alerts_fired SET resolved = 1, resolved_at = datetime('now')
+    WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0${filter}
+  `).run(entryId, alertConfigId, ...(reasons ?? [])).changes;
 }
 
 // ---------------------------- Database Access Functions For Other Schema: ExtensionRecord----------------------------
@@ -1149,6 +1170,13 @@ export interface UndeliveredAlert {
     firedAtLedger: number;
     firedAt: string;
     retryCount: number;
+    reason: TTLAlertReason;
+    /** 1 when the problem ended before the alert could be delivered. */
+    resolved: number;
+    /** 1 when the alert is still relevant and was last attempted over an hour ago. */
+    slowRetryDue: number;
+    /** Remaining TTL at the last check, or null if never checked. */
+    currentTTL: number | null;
     /** HH:MM (24-hour) start of the quiet window, or null if not configured. */
     quietHoursStart: string | null;
     /** HH:MM (24-hour) end of the quiet window, or null if not configured. */
@@ -1157,13 +1185,19 @@ export interface UndeliveredAlert {
     quietHoursTimezone: string | null;
 }
 
-/** Maximum number of delivery attempts before giving up on an alert. */
+/**
+ * Delivery attempts made on consecutive cycles. After that an alert is retried
+ * hourly while its problem lasts, and given up once the problem is over.
+ */
 export const MAX_RETRY_COUNT = 5;
+
+const SLOW_RETRY_DUE = "(af.resolved = 0 AND af.last_attempt_at <= datetime('now', '-1 hour'))";
 
 /**
  * Return all undelivered (delivered = 0) alerts for the given network,
  * joining alerts_fired → alert_configs → contract_entries → contracts.
- * Alerts that have exceeded MAX_RETRY_COUNT are excluded.
+ * Alerts that have exceeded MAX_RETRY_COUNT are excluded unless an hourly retry
+ * is due.
  */
 export function getUndeliveredAlerts(
     db: Database.Database,
@@ -1188,6 +1222,10 @@ export function getUndeliveredAlerts(
             af.fired_at_ledger AS firedAtLedger,
             af.fired_at      AS firedAt,
             af.retry_count   AS retryCount,
+            af.reason        AS reason,
+            af.resolved      AS resolved,
+            COALESCE(${SLOW_RETRY_DUE}, 0) AS slowRetryDue,
+            ce.live_until_ledger - c.last_checked_ledger AS currentTTL,
             ac.quiet_hours_start    AS quietHoursStart,
             ac.quiet_hours_end      AS quietHoursEnd,
             ac.quiet_hours_timezone AS quietHoursTimezone
@@ -1196,7 +1234,7 @@ export function getUndeliveredAlerts(
         JOIN contract_entries ce ON ce.id = af.contract_entry_id
         JOIN contracts c       ON c.id  = ce.contract_id
         WHERE af.delivered = 0
-          AND af.retry_count < ?
+          AND (af.retry_count < ? OR ${SLOW_RETRY_DUE})
           AND c.network = ?
         ORDER BY af.fired_at ASC
     `).all(MAX_RETRY_COUNT, network) as UndeliveredAlert[];
@@ -1234,7 +1272,7 @@ export function countUndeliveredAlerts(
         JOIN contract_entries ce ON ce.id = af.contract_entry_id
         JOIN contracts c       ON c.id  = ce.contract_id
         WHERE af.delivered = 0
-          AND af.retry_count < ?
+          AND (af.retry_count < ? OR ${SLOW_RETRY_DUE})
           AND c.network = ?
     `).get(MAX_RETRY_COUNT, network) as { count: number };
 
@@ -1247,7 +1285,7 @@ export function countUndeliveredAlerts(
 export function incrementRetryCount(db: Database.Database, alertFiredId: number): void {
     db.prepare(`
         UPDATE alerts_fired
-        SET retry_count = retry_count + 1
+        SET retry_count = retry_count + 1, last_attempt_at = datetime('now')
         WHERE id = ?
     `).run(alertFiredId);
 }
@@ -1271,6 +1309,7 @@ export interface AlertHistoryRecord {
     delivered: number;
     deliveredAt: string | null;
     retryCount: number;
+    reason: TTLAlertReason;
 }
 
 export function getAlertHistory(db: Database.Database, contractId: string, limit?: number): AlertHistoryRecord[] {
@@ -1290,7 +1329,8 @@ export function getAlertHistory(db: Database.Database, contractId: string, limit
             af.resolved_at     AS resolvedAt,
             af.delivered        AS delivered,
             af.delivered_at    AS deliveredAt,
-            af.retry_count     AS retryCount
+            af.retry_count     AS retryCount,
+            af.reason          AS reason
         FROM alerts_fired af
         JOIN alert_configs ac  ON ac.id  = af.alert_config_id
         JOIN contract_entries ce ON ce.id = af.contract_entry_id

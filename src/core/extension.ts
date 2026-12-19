@@ -13,6 +13,7 @@ import {
     addBudgetSpent,
     countExtensionsInLastHour,
     getAlertConfigsForContract,
+    getAlertConfigTargets,
     getExtensionHistory,
     getEffectivePolicy,
     getTTLSamples,
@@ -405,6 +406,33 @@ export async function extendEntries(
     };
 }
 
+/** Budget alerts already sent, so a blocked contract does not alert every cycle. */
+const budgetAlertsSent = new WeakMap<Database.Database, Set<string>>();
+
+/** Alert a contract's channels that its budget is used up: once per month and limit. */
+function notifyBudgetExhausted(
+    db: Database.Database,
+    event: ReturnType<typeof buildBudgetExhaustedAlertEvent>,
+): void {
+    const sent = budgetAlertsSent.get(db) ?? new Set<string>();
+    budgetAlertsSent.set(db, sent);
+    const key = `${event.contractId}:${event.budget.billingCycle}:${event.budget.limitXlm}`;
+    if (sent.has(key)) return;
+    sent.add(key);
+
+    for (const cfg of getAlertConfigsForContract(db, event.contractId)) {
+        if (!cfg.enabled) continue;
+        for (const target of [cfg, ...getAlertConfigTargets(db, cfg.id)]) {
+            deliverSingleAlert(target.channel_type, target.channel_target, event, cfg.webhook_secret)
+                .catch((err: unknown) => {
+                    logger.warn(
+                        `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
+                    );
+                });
+        }
+    }
+}
+
 export async function runAutoExtensions(
     db: Database.Database,
     network: string,
@@ -448,7 +476,8 @@ export async function runAutoExtensions(
         const policy = getExtensionPolicy(db, contract.id)!;
         const entries = getEntriesForContract(db, contract.id);
         const needsExtension = entries.filter(e => {
-            if (!e.live_until_ledger) return false;
+            // Expired and missing entries must be restored first; the monitor alerts on them.
+            if (!e.live_until_ledger || e.missing_since_ledger != null) return false;
             // Per-entry-type policies (issue #491): an override supplies its
             // own extend_when_below_ledgers threshold; entries without an
             // override fall back to the contract-level policy unchanged.
@@ -736,14 +765,7 @@ export async function runAutoExtensions(
                                 spentXlm: current.spent_xlm,
                                 estimatedFeeXlm,
                             });
-                            for (const cfg of getAlertConfigsForContract(db, contract.id)) {
-                                deliverSingleAlert(cfg.channel_type, cfg.channel_target, budgetEvent, cfg.webhook_secret)
-                                    .catch((err: unknown) => {
-                                        logger.warn(
-                                            `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
-                                        );
-                                    });
-                            }
+                            notifyBudgetExhausted(db, budgetEvent);
                             throw new Error(`shared budget pool "${sharedBudget.name}" limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${sharedBudget.monthly_limit_xlm - current.spent_xlm} XLM`);
                         }
                         reservedPoolSpend = estimatedFeeXlm;
@@ -761,14 +783,7 @@ export async function runAutoExtensions(
                             spentXlm: budget.spent_xlm,
                             estimatedFeeXlm,
                         });
-                        for (const cfg of getAlertConfigsForContract(db, contract.id)) {
-                            deliverSingleAlert(cfg.channel_type, cfg.channel_target, budgetEvent, cfg.webhook_secret)
-                                .catch((err: unknown) => {
-                                    logger.warn(
-                                        `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
-                                    );
-                                });
-                        }
+                        notifyBudgetExhausted(db, budgetEvent);
                         throw new Error(`budget limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${budget.limit_xlm - budget.spent_xlm} XLM`);
                     } else if (budget) {
                         feeLimitStroops = Math.min(feeLimitStroops, xlmToStroops(budget.limit_xlm - budget.spent_xlm));

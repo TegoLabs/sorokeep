@@ -1,8 +1,11 @@
+import { wasmCodeKeyXdr } from "../utils/ledgerKeys.js";
 import type Database from "better-sqlite3";
 import { StellarRpcClient, ContractInstanceResult, SorokeepLedgerEntryResult } from "../rpc/client.js";
 import {
     insertContract,
     upsertEntry,
+    markEntryMissing,
+    getEntriesForContract,
     updateLastCheckedLedger,
     getContract,
     updateLastIntrospectedAt,
@@ -35,6 +38,8 @@ export type WatchResult =
     instance: ContractInstanceResult;
     wasm: SorokeepLedgerEntryResult | null;
     wasmWarning?: string;
+    /** Requested storage keys the network did not return. They are still watched. */
+    missingStorageKeys?: string[];
     /** True when the result was served from the introspection cache (no RPC call). */
     fromCache?: boolean;
 } | {
@@ -72,9 +77,11 @@ export async function watchContract(db: Database.Database, options: WatchOptions
                 logger.warn(`Warning: Contract ${contractId} is already registered on '${existing.network}'. Overwriting to watch on '${network}'.`);
             }
             
-            const newName = name ?? null;
-            if (existing.name !== newName) {
-                logger.warn(`Warning: Contract ${contractId} is already registered with name '${existing.name}'. Overwriting with new name '${newName}'.`);
+            if (name !== undefined && existing.name !== name) {
+                logger.warn(`Warning: Contract ${contractId} is already registered with name '${existing.name}'. Overwriting with new name '${name}'.`);
+            }
+            if (existing.active === 0) {
+                logger.warn(`Contract ${contractId} is paused and stays paused. Run 'sorokeep resume' to monitor it again.`);
             }
         }
 
@@ -135,6 +142,8 @@ export async function watchContract(db: Database.Database, options: WatchOptions
             const ttls = await client.getEntryTTLs(storageKeys);
             extraEntries.push(...ttls.entries);
         }
+        const foundKeys = new Set(extraEntries.map(entry => entry.entryKeyXdr));
+        const missingStorageKeys = (storageKeys ?? []).filter(key => !foundKeys.has(key));
 
         // 3.5. Introspection: Fetch monitored keys if contract supports it
         const introspectedEntries: SorokeepLedgerEntryResult[] = [];
@@ -154,7 +163,10 @@ export async function watchContract(db: Database.Database, options: WatchOptions
         // Note: insertContract uses ON CONFLICT(id) DO UPDATE
         insertContract(db, {
             id: contractId,
-            name: name,
+            // Watching again must not erase what was set before or lift a pause.
+            name: name ?? existing?.name ?? undefined,
+            tags: existing?.tags ?? undefined,
+            active: existing?.active,
             network: network,
             wasm_hash: instanceEntry.wasmHash ?? undefined,
             poll_interval_seconds: pollIntervalSeconds ?? null,
@@ -197,6 +209,30 @@ export async function watchContract(db: Database.Database, options: WatchOptions
             });
         }
 
+        // Entries that should exist but were not returned are watched all the
+        // same, so the monitor alerts on them instead of nobody finding out.
+        const wasmKey = !wasmEntry && !options.noIntrospection && instanceEntry.wasmHash
+            ? wasmCodeKeyXdr(instanceEntry.wasmHash)
+            : null;
+        const absent = [
+            ...(wasmKey ? [{ key: wasmKey, type: "wasm", label: "WASM Code", source: "deterministic" }] : []),
+            ...missingStorageKeys.map(key => ({ key, type: "persistent", label: "Manual Storage Entry", source: "manual" })),
+        ];
+        for (const { key, type, label, source } of absent) {
+            const known = getEntriesForContract(db, contractId).find(entry => entry.entry_key_xdr === key);
+            if (!known) {
+                upsertEntry(db, {
+                    contract_id: contractId,
+                    entry_key_xdr: key,
+                    entry_type: type,
+                    label,
+                    discovery_source: source,
+                });
+            }
+            const entry = known ?? getEntriesForContract(db, contractId).find(e => e.entry_key_xdr === key)!;
+            markEntryMissing(db, entry.id, instanceEntry.latestLedger);
+        }
+
         // Store Introspected Entries
         for (const entry of introspectedEntries) {
             upsertEntry(db, {
@@ -222,6 +258,7 @@ export async function watchContract(db: Database.Database, options: WatchOptions
             instance: instanceEntry,
             wasm: wasmEntry,
             wasmWarning,
+            ...(missingStorageKeys.length > 0 ? { missingStorageKeys } : {}),
             fromCache: false,
         };
 

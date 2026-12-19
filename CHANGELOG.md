@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Alerts when a watched entry expires (even if a low-TTL alert is already open), is not found on the network, or could not be checked for over an hour. Alert events carry a `reason`: `low_ttl`, `expired`, `missing` or `unchecked`
+- `status` shows entries that are not found, and the daemon summary shows extended, expired and not-found entries
 - MCP server permission modes: `mcp.mode` config option, defaulting to `read-only`, which refuses tools not tagged read-only
 - Pluggable alert channel registry with built-in channel registration
 - Contributor guide for adding new alert channels
@@ -32,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- An alert that cannot be delivered is retried hourly while its problem lasts; it was dropped after five attempts (about 25 minutes)
+- Running `watch` again no longer erases the contract's name and tags or lifts a pause
+- A fee is tracked when the connection drops while sending a transaction, and no fee is counted when the network is too busy to accept one
+- `watch --storage-keys` works from the command line; it always crashed
+- `watch --no-introspection` takes effect, and `watch` on an already watched contract applies the new options instead of reporting a cached result
+- A recovery sends one notice per alert target; with several targets each one received several
+- An alert delivered after the problem ended is followed by its recovery notice, so it no longer stays open in PagerDuty or Opsgenie
+- A used-up budget alerts every target once per month and limit, instead of one target every cycle
+- `watch` keeps watching storage keys and WASM code the network does not return, and warns about them; they were dropped silently
+- Contracts with more than 200 watched entries can be checked
 - `budget set` limits are now enforced. They were saved but never checked, so **limits you set earlier take effect after upgrading**
 - Extension costs are recorded from the fee the network charged; they were always empty, so spending showed as 0
 - Fees of failed, timed-out, manual and restore transactions count against the budget

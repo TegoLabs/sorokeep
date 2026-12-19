@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import Database from "better-sqlite3";
-import fs from "fs";
-import path from "path";
+import type Database from "better-sqlite3";
+import { getDatabaseForTesting } from "../../src/db/database";
 import {
     buildBudgetExhaustedAlertEvent,
     type BudgetExhaustedAlertEvent,
@@ -169,12 +168,7 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
     beforeEach(() => {
         process.env.SOROKEEP_TEST_KEY = DUMMY_SECRET;
         // Fresh in-memory DB for every test — same pattern as budget_enforcement.test.ts
-        db = new Database(":memory:");
-        const schema = fs.readFileSync(
-            path.resolve(__dirname, "../../src/db/schema.sql"),
-            "utf8",
-        );
-        db.exec(schema);
+        db = getDatabaseForTesting();
 
         insertContract(db, { id: "CONTRACT1", network: "testnet" });
         upsertExtensionPolicy(db, {
@@ -208,7 +202,10 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
         });
 
         await runAutoExtensions(db, "testnet");
+        await runAutoExtensions(db, "testnet");
 
+        // Once, not on every cycle that is still blocked.
+        expect(mockDeliverSingleAlert).toHaveBeenCalledTimes(1);
         expect(mockDeliverSingleAlert).toHaveBeenCalledWith(
             "webhook",
             "https://example.com/hook",

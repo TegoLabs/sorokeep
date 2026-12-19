@@ -1,0 +1,192 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type Database from "better-sqlite3";
+import { getDatabaseForTesting } from "../../src/db/database.js";
+import {
+    getAlertConfigsForContract,
+    getAlertHistory,
+    getEntriesForContract,
+    getUndeliveredAlerts,
+    insertAlertConfig,
+    insertContract,
+    upsertEntry,
+} from "../../src/db/repositories.js";
+import { runMonitorCycle } from "../../src/core/monitor.js";
+import { getContractStatus } from "../../src/core/status.js";
+import { buildAlertEvent, ttlAlertSummary, ttlAlertTitle } from "../../src/alerts/types.js";
+
+const { getEntryTTLs, deliverSingleAlert } = vi.hoisted(() => ({
+    getEntryTTLs: vi.fn(),
+    deliverSingleAlert: vi.fn(),
+}));
+
+vi.mock("../../src/rpc/client.js", () => ({
+    StellarRpcClient: class {
+        getEntryTTLs = getEntryTTLs;
+        getCurrentLedger = async () => 1000;
+    },
+}));
+vi.mock("../../src/alerts/dispatcher.js", () => ({ deliverSingleAlert }));
+
+const ID = "C1";
+const LEDGER = 1_000_000;
+const live = (remainingTTL: number, key = "k") => ({
+    entryKeyXdr: key, latestLedger: LEDGER, lastModifiedLedgerSeq: 1,
+    liveUntilLedgerSeq: LEDGER + remainingTTL, remainingTTL,
+});
+
+describe("problems that must never pass silently", () => {
+    let db: Database.Database;
+    const cycle = (...entries: ReturnType<typeof live>[]) => {
+        getEntryTTLs.mockResolvedValueOnce({ latestLedger: LEDGER, entries });
+        return runMonitorCycle(db, "testnet");
+    };
+    const reasons = () => getUndeliveredAlerts(db, "testnet").map(a => a.reason);
+    const openReasons = () => getUndeliveredAlerts(db, "testnet").filter(a => !a.resolved).map(a => a.reason);
+    const seed = (liveUntil: number | undefined) =>
+        upsertEntry(db, { contract_id: ID, entry_key_xdr: "k", entry_type: "instance", live_until_ledger: liveUntil });
+    const checkedHoursAgo = (hours: number) =>
+        db.prepare("UPDATE contract_entries SET last_checked_at = datetime('now', ?)").run(`-${hours} hours`);
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        deliverSingleAlert.mockResolvedValue(true);
+        db = getDatabaseForTesting();
+        insertContract(db, { id: ID, network: "testnet", name: "vault" });
+        insertAlertConfig(db, { contract_id: ID, channel_type: "webhook", channel_target: "https://a.example", threshold_ledgers: 500 });
+    });
+
+    it("alerts again when an entry that already had a low-TTL alert expires", async () => {
+        seed(LEDGER + 100);
+        await cycle(live(100));
+        await cycle(live(-1));
+        await cycle(live(-2));
+        expect(reasons()).toEqual(["low_ttl", "expired"]);
+    });
+
+    it.each([
+        ["expired", LEDGER - 10, []],
+        ["missing", LEDGER + 9000, []],
+        ["missing", undefined, []],
+        // Archived entries can also come back without a live TTL.
+        ["expired", LEDGER - 10, [{ ...live(0), liveUntilLedgerSeq: 0, remainingTTL: -LEDGER }]],
+    ])("alerts once that an absent entry is %s", async (reason, liveUntil, returned) => {
+        seed(liveUntil as number | undefined);
+        const result = await cycle(...(returned as ReturnType<typeof live>[]));
+        await cycle();
+        expect(reasons()).toEqual([reason]);
+        expect(result.entriesExpired + result.entriesMissing).toBe(1);
+
+        const [entry] = getEntriesForContract(db, ID);
+        expect(entry!.live_until_ledger).toBe(liveUntil ?? null);
+        expect(getContractStatus(db, ID).entries[0]!.status).toBe(reason);
+    });
+
+    it("resolves and clears the missing state once the entry is back", async () => {
+        seed(LEDGER + 9000);
+        await cycle();
+        const result = await cycle(live(9000));
+        expect(result.alertsResolved).toBe(1);
+        expect(getEntriesForContract(db, ID)[0]!.missing_since_ledger).toBeNull();
+        expect(getContractStatus(db, ID).entries[0]!.status).toBe("warning");
+    });
+
+    it("alerts once when a contract cannot be checked for over an hour, and again in the next outage", async () => {
+        seed(LEDGER + 100);
+        getEntryTTLs.mockRejectedValue(new Error("rpc down"));
+
+        await runMonitorCycle(db, "testnet");
+        expect(reasons()).toEqual([]);
+
+        checkedHoursAgo(2);
+        await runMonitorCycle(db, "testnet");
+        await runMonitorCycle(db, "testnet");
+        expect(reasons()).toEqual(["unchecked"]);
+
+        // Back, but with a low TTL: the outage ends, the TTL problem starts.
+        await cycle(live(100));
+        expect(openReasons()).toEqual(["low_ttl"]);
+        expect(deliverSingleAlert).toHaveBeenCalledTimes(1);
+
+        checkedHoursAgo(2);
+        await runMonitorCycle(db, "testnet");
+        expect(openReasons()).toEqual(["low_ttl", "unchecked"]);
+    });
+
+    it("sends one recovery notice per target", async () => {
+        const [config] = getAlertConfigsForContract(db, ID);
+        for (const target of ["https://b.example", "https://c.example"]) {
+            db.prepare("INSERT INTO alert_config_targets (alert_config_id, channel_type, channel_target) VALUES (?, 'webhook', ?)")
+                .run(config!.id, target);
+        }
+        seed(LEDGER + 100);
+        await cycle(live(100));
+        expect(getAlertHistory(db, ID)).toHaveLength(3);
+
+        await cycle(live(9000));
+        expect(deliverSingleAlert.mock.calls.map(call => call[1]).sort())
+            .toEqual(["https://a.example", "https://b.example", "https://c.example"]);
+        expect(deliverSingleAlert.mock.calls[0]![2]).toMatchObject({ type: "alert_resolved", contractName: "vault" });
+    });
+
+    it("follows an alert delivered after recovery with its recovery notice", async () => {
+        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
+            "../../src/alerts/dispatcher.js",
+        );
+        seed(LEDGER + 100);
+        await cycle(live(100));
+        await cycle(live(9000));
+
+        const send = vi.fn().mockResolvedValue(undefined);
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send.mock.calls.map(call => call[1].type)).toEqual(["threshold_crossed", "alert_resolved"]);
+    });
+
+    it("does not close a newer incident when an old alert is finally delivered", async () => {
+        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
+            "../../src/alerts/dispatcher.js",
+        );
+        seed(LEDGER + 100);
+        await cycle(live(100));
+        await cycle(live(9000));
+        await cycle(live(50));
+
+        const send = vi.fn().mockResolvedValue(undefined);
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send.mock.calls.map(call => call[1].type)).toEqual(["threshold_crossed", "threshold_crossed"]);
+    });
+
+    it("keeps retrying an undeliverable alert hourly while the problem lasts", async () => {
+        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
+            "../../src/alerts/dispatcher.js",
+        );
+        seed(LEDGER + 100);
+        await cycle(live(100));
+
+        const send = vi.fn().mockRejectedValue(new Error("channel down"));
+        for (let i = 0; i < 8; i++) await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send).toHaveBeenCalledTimes(5);
+
+        const hourPasses = () => db.prepare("UPDATE alerts_fired SET last_attempt_at = datetime('now', '-61 minutes')").run();
+        hourPasses();
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send).toHaveBeenCalledTimes(6);
+
+        hourPasses();
+        send.mockResolvedValue(undefined);
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send).toHaveBeenCalledTimes(7);
+    });
+
+    it("says what is wrong in the alert text", () => {
+        const event = (reason: "expired" | "missing" | "unchecked") => buildAlertEvent({
+            type: "threshold_crossed", reason, contractId: ID, contractName: "vault", network: "testnet",
+            entryKeyXdr: "k", entryType: "persistent", entryLabel: "Balance", configuredLedgers: 500, remainingTTL: 0, firedAtLedger: 1,
+        });
+        expect(ttlAlertTitle(event("expired"))).toBe("TTL EXPIRED");
+        expect(event("expired").threshold.approximateTimeRemaining).toBe("Expired, restore needed");
+        expect(ttlAlertSummary(event("missing"))).toContain("was not found on the network");
+        expect(event("unchecked").severity).toBe("critical");
+    });
+});

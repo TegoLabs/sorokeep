@@ -1,3 +1,4 @@
+import { ttlAlertTitle } from "./types.js";
 import type { AlertEvent } from "./types.js";
 import { loadConfig } from "../utils/config.js";
 import { getLogger } from "../logging/index.js";
@@ -95,7 +96,7 @@ function buildMessage(event: AlertEvent): string {
     }
 
     const status = event.type === "threshold_crossed"
-        ? `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`
+        ? ttlAlertTitle(event)
         : "Alert Resolved";
 
     const entryLabel = event.entry.label ?? event.entry.type;

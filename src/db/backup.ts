@@ -88,6 +88,7 @@ const TABLE_COLUMNS: Record<(typeof EXPORT_TABLES)[number], readonly string[]> =
         "discovery_source",
         "first_seen_at",
         "last_checked_at",
+        "missing_since_ledger",
     ],
     extension_policies: [
         "id",
@@ -185,6 +186,8 @@ const TABLE_COLUMNS: Record<(typeof EXPORT_TABLES)[number], readonly string[]> =
         "delivered",
         "delivered_at",
         "retry_count",
+        "reason",
+        "last_attempt_at",
     ],
     extension_history: [
         "id",

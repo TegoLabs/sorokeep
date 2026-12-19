@@ -449,6 +449,25 @@ describe("StellarRpcClient", () => {
             await expect(client.submitExtensionWithFeeBump([entryKey], 1000, secretKey, secretKey, 1)).rejects.toThrow(/not submitted/);
             expect(send).not.toHaveBeenCalled();
         });
+
+        it("looks a transaction up when the connection drops while sending it", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            vi.spyOn(client["server"], "sendTransaction").mockRejectedValue(new Error("socket hang up"));
+            const tx = { hash: () => Buffer.from("ab", "hex") } as any;
+
+            expect(await client["sendSigned"](tx)).toEqual({ status: "PENDING", hash: "ab" });
+        });
+
+        it("does not wait for, or count, a transaction the network was too busy to accept", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            vi.spyOn(client["server"], "sendTransaction").mockResolvedValue({ status: "TRY_AGAIN_LATER", hash: "ab" } as any);
+            const poll = client["server"].getTransaction = vi.fn();
+
+            const result = await client.submitExtension([entryKey], 1000, secretKey);
+            expect(result).toMatchObject({ success: false, error: expect.stringContaining("try again later") });
+            expect(result.outcomeUnknown).toBeUndefined();
+            expect(poll).not.toHaveBeenCalled();
+        });
     });
 
     describe("RPC failover and circuit breaker (#496)", () => {

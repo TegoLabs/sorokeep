@@ -110,8 +110,8 @@ describe("Watch Command CLI", () => {
       network: "mainnet",
       name: "TestContract",
       rpcUrl: "https://custom-rpc.com",
-      storageKeys: "key1,key2",
-      noIntrospection: true,
+      storageKeys: ["key1", "key2"],
+      introspection: false,
     });
 
     expect(watchCore.watchContract).toHaveBeenCalledWith(
@@ -121,7 +121,7 @@ describe("Watch Command CLI", () => {
         network: "mainnet",
         name: "TestContract",
         rpcUrl: "https://custom-rpc.com",
-        storageKeys: "key1,key2",
+        storageKeys: ["key1", "key2"],
         noIntrospection: true,
       }),
     );

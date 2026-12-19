@@ -443,6 +443,9 @@ function isFailoverEligible(error: unknown): boolean {
     return isNetworkError(error);
 }
 
+/** The RPC refuses getLedgerEntries requests with more keys than this. */
+const MAX_LEDGER_KEYS_PER_REQUEST = 200;
+
 export class StellarRpcClient {
     private readonly network: string;
     private readonly endpoints: RpcEndpoint[];
@@ -699,14 +702,24 @@ export class StellarRpcClient {
             xdr.LedgerKey.fromXDR(xdrStr, "base64")
         );
 
-        const response = await this.server.getLedgerEntries(...keys);
-        const latestLedger = response.latestLedger;
+        // Answer with the caller's own spelling of each key: callers look entries
+        // up by string, and a mismatch would read as an entry that is gone.
+        const requested = new Map(keys.map((key, i) => [key.toXDR("base64"), entryKeyXdrs[i]!]));
 
-        const entries = (response.entries ?? []).map((entry) => {
+        let latestLedger = 0;
+        const found: rpc.Api.LedgerEntryResult[] = [];
+        for (let i = 0; i === 0 || i < keys.length; i += MAX_LEDGER_KEYS_PER_REQUEST) {
+            const response = await this.server.getLedgerEntries(...keys.slice(i, i + MAX_LEDGER_KEYS_PER_REQUEST));
+            latestLedger = response.latestLedger;
+            found.push(...(response.entries ?? []));
+        }
+
+        const entries = found.map((entry) => {
             const liveUntilLedgerSeq = entry.liveUntilLedgerSeq ?? 0;
             const lastModifiedLedgerSeq = entry.lastModifiedLedgerSeq ?? 0;
+            const keyXdr = entry.key.toXDR("base64");
             return {
-                entryKeyXdr: entry.key.toXDR("base64"),
+                entryKeyXdr: requested.get(keyXdr) ?? keyXdr,
                 latestLedger,
                 liveUntilLedgerSeq,
                 lastModifiedLedgerSeq,
@@ -939,7 +952,7 @@ export class StellarRpcClient {
         const prepared = rpc.assembleTransaction(tx, sim).build();
         assertFeeWithinLimit(prepared.fee, maxFeeStroops);
         prepared.sign(keypair);
-        const sendResult = await this.server.sendTransaction(prepared);
+        const sendResult = await this.sendSigned(prepared);
 
         if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
@@ -952,7 +965,7 @@ export class StellarRpcClient {
                 const retryPrepared = rpc.assembleTransaction(retryTx, retrySim).build();
                 assertFeeWithinLimit(retryPrepared.fee, maxFeeStroops);
                 retryPrepared.sign(keypair);
-                const retrySendResult = await this.server.sendTransaction(retryPrepared);
+                const retrySendResult = await this.sendSigned(retryPrepared);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
@@ -1032,7 +1045,7 @@ export class StellarRpcClient {
         };
 
         const feeBump = buildAndSignFeeBump(tx, sim);
-        const sendResult = await this.server.sendTransaction(feeBump);
+        const sendResult = await this.sendSigned(feeBump);
 
         if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
@@ -1043,7 +1056,7 @@ export class StellarRpcClient {
                     return { success: false, txHash: "", ledger: 0, cpuInsns: 0, memBytes: 0, error: retrySim.error ?? "Simulation failed on retry" };
                 }
                 const retryFeeBump = buildAndSignFeeBump(retryTx, retrySim);
-                const retrySendResult = await this.server.sendTransaction(retryFeeBump);
+                const retrySendResult = await this.sendSigned(retryFeeBump);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
@@ -1105,7 +1118,8 @@ export class StellarRpcClient {
 
         const prepared = rpc.assembleTransaction(tx, sim).build();
         prepared.sign(keypair);
-        const sendResult = await this.server.sendTransaction(prepared);        if (sendResult.status === "ERROR") {
+        const sendResult = await this.sendSigned(prepared);
+        if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
                 logger.warn("Sequence mismatch detected on RestoreFootprint — refreshing account sequence and retrying");
                 const retryTx = await buildTx();
@@ -1115,7 +1129,7 @@ export class StellarRpcClient {
                 }
                 const retryPrepared = rpc.assembleTransaction(retryTx, retrySim).build();
                 retryPrepared.sign(keypair);
-                const retrySendResult = await this.server.sendTransaction(retryPrepared);
+                const retrySendResult = await this.sendSigned(retryPrepared);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
@@ -1171,7 +1185,7 @@ export class StellarRpcClient {
         const tx = builder.setTimeout(30).build();
         tx.sign(keypair);
 
-        const sendResult = await this.server.sendTransaction(tx);
+        const sendResult = await this.sendSigned(tx);
 
         if (sendResult.status === "ERROR") {
             const diagnostics = (sendResult as SendTransactionErrorResult).errorResult ?? "";
@@ -1186,6 +1200,29 @@ export class StellarRpcClient {
         return this.pollTransaction(sendResult.hash);
     }
 
+
+    /**
+     * Send a signed transaction. When the connection fails the transaction may
+     * still have been accepted, so report it as pending for the caller to look
+     * up, instead of losing track of a fee. TRY_AGAIN_LATER means it was not
+     * accepted, so nothing is charged and waiting for a result is pointless.
+     */
+    private async sendSigned(
+        tx: Parameters<rpc.Server["sendTransaction"]>[0],
+    ): Promise<Pick<rpc.Api.SendTransactionResponse, "status" | "hash"> & SendTransactionErrorResult> {
+        let response;
+        try {
+            response = await this.server.sendTransaction(tx);
+        } catch (error) {
+            const hash = tx.hash().toString("hex");
+            logger.warn(`Sending ${hash} failed, checking whether it was accepted`, error);
+            return { status: "PENDING", hash };
+        }
+        if (response.status === "TRY_AGAIN_LATER") {
+            return { status: "ERROR", hash: response.hash, errorResult: "the network is busy, try again later" };
+        }
+        return response;
+    }
 
     /**
      * Returns true if the sendTransaction ERROR response indicates a txBadSeq result code.
