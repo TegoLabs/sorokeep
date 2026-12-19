@@ -224,7 +224,7 @@ sorokeep guard <contract-id> [options]
 |--------|-------------|---------|
 | `--target-ttl <ledgers>` | Target TTL in ledgers after extension | `100000` |
 | `--threshold <ledgers>` | Extend when TTL drops below this many ledgers | `20000` |
-| `--keypair <secret>` | Stellar secret key (for one-time extension) | — |
+| `--keypair <secret>` | Stellar secret key (for one-time extension; never stored) | — |
 | `--keypair-env <var>` | Environment variable containing the secret key | — |
 | `--auto-extend` | Enable auto-extension (requires `--keypair-env` for the daemon) | — |
 | `--dry-run` | Simulate the extension without submitting a transaction | — |

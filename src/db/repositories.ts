@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { assertStorableKeySource } from "../utils/keySource.js";
 
 export interface Contract {
     id: string;
@@ -348,6 +349,8 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
   /** Daemon cycles ahead to project TTL crossing (issue #492). Omitted = preserve the existing value (0 for a new policy). */
   predictive_cycles?: number;
 }): void {
+  assertStorableKeySource(policy.keypair_source);
+
   db.transaction(() => {
     // predictive_cycles is set independently via --predictive; callers updating
     // other fields (e.g. --disable, --auto-extend) omit it and must not
@@ -1380,6 +1383,8 @@ export function upsertChannelAccount(db: Database.Database, account: {
     keypair_source: string;
     network: string;
 }): void {
+    assertStorableKeySource(account.keypair_source);
+
     db.prepare(`
         INSERT INTO channel_accounts (public_key, keypair_source, network)
         VALUES (@public_key, @keypair_source, @network)

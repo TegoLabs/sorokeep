@@ -21,6 +21,7 @@ import {
 
 } from "../db/repositories.js";
 import { ChannelAccountPool } from "./channels.js";
+import { describeKeySource } from "../utils/keySource.js";
 import { getLogger } from "../logging/index.js";
 import { formatSecretKey } from "../utils/formatting.js";
 import { VaultResolver } from "./vault.js";
@@ -923,7 +924,7 @@ export async function resolveSecretKey(source: string | null): Promise<string | 
         const envVar = source.slice(4);
         const value = process.env[envVar];
         if (!value) {
-            logger.warn(`Environment variable ${envVar} not set`);
+            logger.warn(`Environment variable not set for key source ${describeKeySource(source)}`);
             return null;
         }
         return value;
@@ -963,6 +964,6 @@ export async function resolveSecretKey(source: string | null): Promise<string | 
         return source;
     }
 
-    logger.warn(`Unknown keypair_source format: ${formatSecretKey(source)}`);
+    logger.warn(`Unknown keypair_source format: ${describeKeySource(source)}`);
     return null;
 }

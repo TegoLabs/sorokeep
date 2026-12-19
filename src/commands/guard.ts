@@ -10,6 +10,7 @@ import { simulateExtension, extendEntries, resolveSecretKey } from "../core/exte
 import { applyGuardPolicyByTag } from "../core/fleet.js";
 import { getExtensionCosts } from "../core/costs.js";
 import { formatContractID, formatTimeToCloseLedger, formatBytes, formatCpuInsns, printOutput, validateContractId, convertLedgerCloseTimeToSeconds } from "../utils/formatting.js";
+import { describeKeySource } from "../utils/keySource.js";
 import { getLogger } from "../logging/index.js";
 import { handleRpcUnreachableError } from "../rpc/client.js";
 
@@ -806,7 +807,7 @@ export function registerGuardCommand(program: Command): void {
                             process.exitCode = 1;
                             return;
                         }
-                        console.error(chalk.red(`Failed to resolve secret key from source: ${keypairSource}`));
+                        console.error(chalk.red(`Failed to resolve secret key from source: ${describeKeySource(keypairSource)}`));
                         process.exit(1);
                     }
                 }
@@ -1041,6 +1042,19 @@ async function applyGuardPolicyToTag(
     tag: string,
     options: TagPolicyOptions,
 ): Promise<void> {
+    // Without this, a bare `guard --tag` silently switched auto-extension on.
+    if (!options.autoExtend && !options.disable) {
+        const message = "--tag requires --auto-extend or --disable";
+        if (options.json) {
+            printOutput({ success: false, error: "missing_mode", tag, message }, true);
+            process.exitCode = 1;
+            return;
+        }
+        console.error(chalk.red(message));
+        process.exit(1);
+        return;
+    }
+
     const presetResolution = resolvePresetOptions(options);
     if (presetResolution.error) {
         if (options.json) {
@@ -1129,7 +1143,7 @@ async function applyGuardPolicyToTag(
                 process.exitCode = 1;
                 return;
             }
-            console.error(chalk.red(`Failed to resolve secret key from source: ${keypairSource}`));
+            console.error(chalk.red(`Failed to resolve secret key from source: ${describeKeySource(keypairSource)}`));
             process.exit(1);
             return;
         }
@@ -1160,7 +1174,8 @@ async function applyGuardPolicyToTag(
         target_ttl_ledgers: targetTTL,
         extend_when_below_ledgers: threshold,
         keypair_public: keypairPublic,
-        keypair_source: keypairSource,
+        // A --keypair passed alongside --disable is a raw secret: never persist it.
+        keypair_source: options.autoExtend ? keypairSource : undefined,
         max_fee_stroops: maxFee,
     });
 

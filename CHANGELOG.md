@@ -16,7 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CODEOWNERS file with mandatory review on key-handling paths
 - Auto-release workflow on version bump
 
+### Security
+- `guard --tag --keypair S...` no longer writes the raw secret key to the database. Only `env:` and `vault:` references can be stored
+- Raw keys stored by earlier versions are erased when the database is opened or a backup is restored, with a notice naming the affected accounts. **Rotate those keys**, then re-run `guard --auto-extend` with `--keypair-env` or `--keypair-vault`: the daemon cannot extend those contracts until you do
+- Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
+
 ### Changed
+- `guard --tag` now requires `--auto-extend` or `--disable`; previously it enabled auto-extension without being asked
 - Widen channel_type CHECK constraints for pluggable alert channels
 - Source dispatcher's default channel map from the registry
 - Move `dispatcher.test.ts` into the active tests/ tree

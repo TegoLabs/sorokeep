@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { removeStoredSecrets, reportStoredSecretCleanup } from "./storedSecrets.js";
 
 /** Number of rows read per page for large tables, to avoid materializing an entire table in memory. */
 const PAGE_SIZE = 1000;
@@ -323,6 +324,9 @@ export function importDatabase(db: Database.Database, backup: DatabaseBackup, op
     });
 
     transaction(backup);
+
+    // Backups taken by earlier versions can carry raw keys.
+    reportStoredSecretCleanup(removeStoredSecrets(db));
 }
 
 function selectTable(db: Database.Database, table: (typeof EXPORT_TABLES)[number]): Record<string, unknown>[] {

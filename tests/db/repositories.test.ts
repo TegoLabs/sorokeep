@@ -162,7 +162,7 @@ describe("Database Repositories", () => {
                 target_ttl_ledgers: 10000,
                 extend_when_below_ledgers: 5000,
                 keypair_public: "PUB",
-                keypair_source: "SRC"
+                keypair_source: "env:SRC"
             });
             
             let p = repo.getExtensionPolicy(db, "C1");
@@ -204,7 +204,7 @@ describe("Database Repositories", () => {
                 target_ttl_ledgers: 10000,
                 extend_when_below_ledgers: 5000,
                 keypair_public: "PUB",
-                keypair_source: "SRC",
+                keypair_source: "env:SRC",
             });
             repo.setEntryTypePolicy(db, "C1", "temporary", {
                 target_ttl_ledgers: 500,
@@ -633,8 +633,8 @@ describe("Database Repositories", () => {
     describe("Channel Accounts", () => {
         it("crud channel accounts", () => {
             repo.insertChannelAccount(db, { public_key: "PUB1", network: "testnet" });
-            repo.upsertChannelAccount(db, { public_key: "PUB1", keypair_source: "SRC1", network: "testnet" });
-            repo.upsertChannelAccount(db, { public_key: "PUB2", keypair_source: "SRC2", network: "testnet" });
+            repo.upsertChannelAccount(db, { public_key: "PUB1", keypair_source: "env:SRC1", network: "testnet" });
+            repo.upsertChannelAccount(db, { public_key: "PUB2", keypair_source: "env:SRC2", network: "testnet" });
 
             const accounts = repo.getChannelAccounts(db, "testnet");
             expect(accounts.length).toBe(2);

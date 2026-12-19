@@ -65,6 +65,7 @@ describe('Budget Enforcement', () => {
     let db: Database.Database;
 
     beforeEach(() => {
+        process.env.SOROKEEP_TEST_KEY = DUMMY_SECRET;
         // Freeze the clock so this suite's `new Date().toISOString().slice(0, 7)`
         // billing-cycle calls (both here and inside runAutoExtensions) always
         // agree, regardless of real wall-clock drift, month-boundary timing,
@@ -85,7 +86,7 @@ describe('Budget Enforcement', () => {
             enabled: true,
             target_ttl_ledgers: 50000,
             extend_when_below_ledgers: 20000,
-            keypair_source: DUMMY_SECRET
+            keypair_source: "env:SOROKEEP_TEST_KEY"
         });
         upsertEntry(db, {
             contract_id: 'contract_1',
@@ -144,7 +145,7 @@ describe('Budget Enforcement', () => {
 
     it('blocks every contract in a pool once their combined spend reaches the cap', async () => {
         insertContract(db, { id: 'contract_2', network: 'testnet' });
-        upsertExtensionPolicy(db, { contract_id: 'contract_2', enabled: true, target_ttl_ledgers: 50000, extend_when_below_ledgers: 20000, keypair_source: DUMMY_SECRET });
+        upsertExtensionPolicy(db, { contract_id: 'contract_2', enabled: true, target_ttl_ledgers: 50000, extend_when_below_ledgers: 20000, keypair_source: "env:SOROKEEP_TEST_KEY" });
         upsertEntry(db, { contract_id: 'contract_2', entry_key_xdr: 'BBBB', entry_type: 'instance', live_until_ledger: 1500 });
         const currentCycle = new Date().toISOString().slice(0, 7);
         const pool = db.prepare(`INSERT INTO shared_budget_pools (name, monthly_limit_xlm, billing_cycle, spent_xlm) VALUES (?, ?, ?, ?)`)

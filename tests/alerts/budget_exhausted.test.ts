@@ -167,6 +167,7 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
     const currentCycle = new Date().toISOString().slice(0, 7);
 
     beforeEach(() => {
+        process.env.SOROKEEP_TEST_KEY = DUMMY_SECRET;
         // Fresh in-memory DB for every test — same pattern as budget_enforcement.test.ts
         db = new Database(":memory:");
         const schema = fs.readFileSync(
@@ -181,7 +182,7 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
             enabled: true,
             target_ttl_ledgers: 50000,
             extend_when_below_ledgers: 20000,
-            keypair_source: DUMMY_SECRET,
+            keypair_source: "env:SOROKEEP_TEST_KEY",
         });
         upsertEntry(db, {
             contract_id: "CONTRACT1",
