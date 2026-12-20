@@ -1052,6 +1052,7 @@ interface TagPolicyOptions {
     keypairVault?: string;
     maxFee?: string;
     autoExtend?: boolean;
+    dryRun?: boolean;
     disable?: boolean;
 }
 
@@ -1060,6 +1061,18 @@ async function applyGuardPolicyToTag(
     tag: string,
     options: TagPolicyOptions,
 ): Promise<void> {
+    if (options.dryRun) {
+        const message = "--dry-run works on one contract at a time, not with --tag. Nothing was changed.";
+        if (options.json) {
+            printOutput({ success: false, error: "dry_run_with_tag", tag, message }, true);
+            process.exitCode = 1;
+            return;
+        }
+        console.error(chalk.red(message));
+        process.exit(1);
+        return;
+    }
+
     // Without this, a bare `guard --tag` silently switched auto-extension on.
     if (!options.autoExtend && !options.disable) {
         const message = "--tag requires --auto-extend or --disable";
