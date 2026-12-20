@@ -49,7 +49,8 @@ sorokeep_extension_cost_xlm_total{contract_id="C...",entry_type="instance"} 1.5
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--metrics-port` | Disabled | Port for the Prometheus metrics HTTP server. Binds to `127.0.0.1` only — put a reverse proxy in front if Prometheus runs on a different host. |
+| `--metrics-port` | Disabled | Port for the Prometheus metrics HTTP server. |
+| `--metrics-host` | `127.0.0.1` | Address it listens on. Use `0.0.0.0` inside a container, or to let Prometheus scrape from another host; then also set `SOROKEEP_METRICS_TOKEN` or `allowedIps`. |
 | `SOROKEEP_METRICS_TOKEN` (env var) | Unset | When set, `/metrics` and `/readyz` require a matching `Authorization: Bearer <token>` header. Unset by default — intended for localhost/private-network use. |
 
 ## 2. Configure Prometheus to Scrape sorokeep
@@ -179,64 +180,15 @@ receivers:
         channel: '#sorokeep-alerts'
 ```
 
-## 5. Docker Compose (Full Stack)
+## 5. Docker Compose
 
-For a complete local observability stack including Prometheus, Grafana, and Alertmanager alongside sorokeep:
-
-```yaml
-version: "3.8"
-
-services:
-  sorokeep:
-    build: .
-    command: ["sorokeep", "daemon", "--network", "testnet", "--metrics-port", "9464"]
-    ports:
-      - "9464:9464"
-    volumes:
-      - sorokeep-data:/root/.sorokeep
-    restart: unless-stopped
-
-  prometheus:
-    image: prom/prometheus:latest
-    ports:
-      - "9090:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-      - ./sorokeep_alerts.yml:/etc/prometheus/sorokeep_alerts.yml
-    restart: unless-stopped
-
-  grafana:
-    image: grafana/grafana:latest
-    ports:
-      - "3000:3000"
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-    volumes:
-      - grafana-data:/var/lib/grafana
-    restart: unless-stopped
-
-  alertmanager:
-    image: prom/alertmanager:latest
-    ports:
-      - "9093:9093"
-    volumes:
-      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml
-    restart: unless-stopped
-
-volumes:
-  sorokeep-data:
-  grafana-data:
-```
-
-### Pre-Wired Profile (Prometheus + Grafana, Zero Manual Config)
-
-If you'd rather not hand-assemble the compose file above, `docker-compose.observability.yml` is a ready-to-use overlay with Prometheus and Grafana already pre-wired to scrape sorokeep and auto-provision the dashboard from [§3](#3-build-a-grafana-dashboard) — no manual `prometheus.yml` editing or dashboard import required:
+`docker-compose.observability.yml` adds Prometheus and Grafana to the daemon, with scraping and the dashboard from [§3](#3-build-a-grafana-dashboard) already set up:
 
 ```sh
-docker compose -f docker-compose.yaml -f docker-compose.observability.yml --profile observability up
+docker compose -f docker-compose.yaml -f docker-compose.observability.yml --profile observability up -d --build
 ```
 
-Prometheus is available at `http://localhost:9090` and Grafana at `http://localhost:3000`. Grafana uses `admin` / `admin` by default (override with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`) and provisions the **Sorokeep Overview** dashboard automatically. Prometheus scrapes the sorokeep metrics endpoint at `sorokeep:9464` within the Compose network.
+Prometheus is at `http://localhost:9090` and Grafana at `http://localhost:3000`, both reachable from this machine only. Grafana uses `admin` / `admin` by default (override with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`) and opens with the **Sorokeep Overview** dashboard. Prometheus scrapes `sorokeep:9464` inside the Compose network; that port is not published.
 
 ## 6. Troubleshooting
 
@@ -250,7 +202,7 @@ Prometheus is available at `http://localhost:9090` and Grafana at `http://localh
 |-------|-------|-----|
 | Metrics port not exposed | `curl http://localhost:9464/metrics` on the sorokeep host | Verify `--metrics-port` is set |
 | Firewall blocking | `nc -zv <host> 9464` from the Prometheus host | Open port 9464 in the firewall / security group |
-| Container networking | `docker ps` and check sorokeep container port mapping | Add `ports: - "9464:9464"` to the compose service |
+| Container networking | `docker logs` shows `Metrics server listening on http://127.0.0.1` | Start the daemon with `--metrics-host 0.0.0.0` |
 | sorokeep not running | `systemctl status sorokeep` or check process list | Restart the daemon |
 | Prometheus config error | `promtool check config prometheus.yml` | Fix any syntax errors |
 

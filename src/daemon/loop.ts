@@ -43,6 +43,8 @@ export interface DaemonOptions {
     onCycle?: (result: MonitorCycleResult | null, error?: Error) => void;
     /** If set, start a Prometheus /metrics HTTP server on this port. Off by default. */
     metricsPort?: number;
+    /** Address the metrics server listens on (default 127.0.0.1). */
+    metricsHost?: string;
 }
 
 // ─── Module-level state ───────────────────────────────────────────────────────
@@ -97,8 +99,8 @@ export async function startDaemon(
         try {
             const readyzRpcClient = new StellarRpcClient(network, rpcUrl);
             const allowedIps = loadConfig().allowedIps;
-            createMetricsServer(options.metricsPort, db, readyzRpcClient, allowedIps);
-            logger().info(`Metrics server listening on http://127.0.0.1:${options.metricsPort}/metrics`);
+            createMetricsServer(options.metricsPort, db, readyzRpcClient, allowedIps, options.metricsHost);
+            logger().info(`Metrics server listening on http://${options.metricsHost ?? "127.0.0.1"}:${options.metricsPort}/metrics`);
         } catch (err: unknown) {
             logger().error("Failed to start metrics server", err);
         }

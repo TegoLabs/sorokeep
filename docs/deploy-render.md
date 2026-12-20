@@ -94,6 +94,7 @@ If you configure `--metrics-port` (e.g. `--metrics-port 9090` or `SOROKEEP_METRI
 
 - **Service Type:** Web Service
 - **Runtime:** Docker
-- **Docker Command:** `daemon --network testnet --metrics-port 9090`
+- **Docker Command:** `daemon --network testnet --metrics-port 9090 --metrics-host 0.0.0.0`
+- **`SOROKEEP_METRICS_TOKEN`:** Set this, because the service is public
 - **Port:** `9090`
 - **Persistent Disk:** Same setup (Mount Path `/home/sorokeep/.sorokeep`, 1 GB)

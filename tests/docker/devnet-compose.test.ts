@@ -72,20 +72,14 @@ describe("docker-compose.devnet.yaml — stellar service", () => {
         expect(cmdStr).toMatch(/--local/);
     });
 
-    it("enables the Soroban RPC endpoint", () => {
-        const command = devnetConfig.services.stellar.command;
-        const cmdStr = Array.isArray(command) ? command.join(" ") : String(command);
-        expect(cmdStr).toMatch(/--enable-soroban-rpc/);
+    it("enables the RPC endpoint", () => {
+        const command: string[] = devnetConfig.services.stellar.command;
+        expect(command[command.indexOf("--enable") + 1].split(",")).toContain("rpc");
     });
 
     it("exposes the Horizon / Soroban RPC port 8000", () => {
         const ports: string[] = (devnetConfig.services.stellar.ports ?? []).map(String);
         expect(ports.some((p: string) => p.includes("8000"))).toBe(true);
-    });
-
-    it("exposes the admin endpoint port 8001", () => {
-        const ports: string[] = (devnetConfig.services.stellar.ports ?? []).map(String);
-        expect(ports.some((p: string) => p.includes("8001"))).toBe(true);
     });
 
     it("declares a healthcheck targeting port 8000", () => {
@@ -134,44 +128,6 @@ describe("docker-compose.devnet.yaml — sorokeep service", () => {
         }
     });
 
-    it("sets SOROKEEP_NETWORK environment variable", () => {
-        const env: string[] | Record<string, string> =
-            devnetConfig.services.sorokeep.environment;
-        expect(env).toBeDefined();
-        const envKeys = Array.isArray(env)
-            ? env.map((e: string) => e.split("=")[0])
-            : Object.keys(env);
-        expect(envKeys).toContain("SOROKEEP_NETWORK");
-    });
-
-    it("sets SOROKEEP_RPC_URL pointing to the local stellar service", () => {
-        const env: string[] | Record<string, string> =
-            devnetConfig.services.sorokeep.environment;
-        const envEntries = Array.isArray(env)
-            ? env.map((e: string) => e)
-            : Object.entries(env).map(([k, v]) => `${k}=${v}`);
-        const rpcEntry = envEntries.find((e: string) => e.startsWith("SOROKEEP_RPC_URL"));
-        expect(rpcEntry).toBeDefined();
-        // Must point at the stellar container on the bridge network, not an external URL
-        expect(rpcEntry).toMatch(/stellar/);
-        expect(rpcEntry).toMatch(/soroban\/rpc/);
-    });
-
-    it("sets SOROKEEP_POLLING_INTERVAL to a faster devnet cadence (< 60 000 ms)", () => {
-        const env: string[] | Record<string, string> =
-            devnetConfig.services.sorokeep.environment;
-        const envEntries = Array.isArray(env)
-            ? env.map((e: string) => e)
-            : Object.entries(env).map(([k, v]) => `${k}=${v}`);
-        const intervalEntry = envEntries.find((e: string) =>
-            e.startsWith("SOROKEEP_POLLING_INTERVAL"),
-        );
-        expect(intervalEntry).toBeDefined();
-        const intervalMs = parseInt(intervalEntry!.split("=")[1], 10);
-        expect(intervalMs).toBeGreaterThanOrEqual(10000);
-        expect(intervalMs).toBeLessThan(60000);
-    });
-
     it("runs the daemon command with --network flag", () => {
         const command = devnetConfig.services.sorokeep.command;
         expect(command).toBeDefined();
@@ -197,27 +153,6 @@ describe("docker-compose.devnet.yaml — sorokeep service", () => {
         const volumes: string[] = (devnetConfig.services.sorokeep.volumes ?? []).map(String);
         expect(volumes.some((v: string) => v.includes("/home/sorokeep/.sorokeep"))).toBe(true);
     });
-
-    it("belongs to the same shared network as the stellar service", () => {
-        const stellarNets = devnetConfig.services.stellar.networks;
-        const sorokeepNets = devnetConfig.services.sorokeep.networks;
-
-        const toList = (n: any): string[] =>
-            Array.isArray(n) ? n : Object.keys(n);
-
-        const stellarList = toList(stellarNets);
-        const sorokeepList = toList(sorokeepNets);
-
-        // At least one shared network
-        const shared = stellarList.filter((n: string) => sorokeepList.includes(n));
-        expect(shared.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it("has a restart policy set", () => {
-        const restart = devnetConfig.services.sorokeep.restart;
-        expect(restart).toBeDefined();
-        expect(typeof restart).toBe("string");
-    });
 });
 
 // ── Volumes & Networks ────────────────────────────────────────────────────────
@@ -239,10 +174,6 @@ describe("docker-compose.devnet.yaml — volumes and networks", () => {
         expect(uniqueToDevnet.length).toBeGreaterThanOrEqual(1);
     });
 
-    it("declares at least one network", () => {
-        expect(devnetConfig.networks).toBeDefined();
-        expect(Object.keys(devnetConfig.networks).length).toBeGreaterThanOrEqual(1);
-    });
 });
 
 // ── .env.example ─────────────────────────────────────────────────────────────
@@ -267,28 +198,4 @@ describe(".env.example", () => {
         expect(content).toMatch(/SOROKEEP_POLLING_INTERVAL/);
     });
 
-    it("provides the local devnet RPC URL as the default example", () => {
-        const content = fs.readFileSync(ENV_EXAMPLE_FILE, "utf8");
-        expect(content).toMatch(/stellar.*soroban\/rpc/);
-    });
-});
-
-// ── Compose compatibility (base + devnet can be merged) ───────────────────────
-
-describe("base + devnet compose compatibility", () => {
-    it("base compose has the same service names as the devnet overlay", () => {
-        const baseServices = Object.keys(baseConfig.services);
-        const devnetServices = Object.keys(devnetConfig.services);
-        // Each service in the devnet overlay must exist in the base compose
-        for (const svc of devnetServices) {
-            expect(baseServices).toContain(svc);
-        }
-    });
-
-    it("both compose files share at least one network name", () => {
-        const baseNets = Object.keys(baseConfig.networks ?? {});
-        const devnetNets = Object.keys(devnetConfig.networks ?? {});
-        const shared = baseNets.filter((n: string) => devnetNets.includes(n));
-        expect(shared.length).toBeGreaterThanOrEqual(1);
-    });
 });

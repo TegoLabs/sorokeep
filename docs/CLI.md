@@ -144,6 +144,8 @@ sorokeep daemon [options]
 | `--network <network>` | Stellar network to monitor (`testnet` or `mainnet`) | `testnet` |
 | `--interval <ms>` | Polling interval in milliseconds (min: 10,000) | `300000` |
 | `-r, --rpc-url <url>` | Custom Stellar RPC endpoint | Network default |
+| `--metrics-port <port>` | Serve Prometheus metrics on this port | Off |
+| `--metrics-host <address>` | Address the metrics server listens on (`0.0.0.0` inside a container) | `127.0.0.1` |
 | `--log-format <format>` | Log output format: `pretty` or `json` | `pretty` |
 
 ---

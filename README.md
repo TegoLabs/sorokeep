@@ -215,6 +215,8 @@ Each cycle performs three phases:
 2. **Deliver** — Dispatches pending alerts to configured webhook and Slack channels
 3. **Auto-Extend** — Extends TTLs for contracts with active guard policies
 
+To run it in Docker, copy `.env.example` to `.env`, choose the network, and run `docker compose up -d --build`. See [observability](docs/observability.md#5-docker-compose) for Prometheus and Grafana, and [AWS](devops/terraform/README.md), [Fly.io](docs/deploy-flyio.md) or [Render](docs/deploy-render.md) for hosting.
+
 The daemon handles graceful shutdown on `SIGINT`/`SIGTERM` and includes a re-entrance guard to prevent overlapping cycles.
 
 ---

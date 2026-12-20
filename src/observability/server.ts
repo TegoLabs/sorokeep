@@ -125,12 +125,14 @@ app.get("/readyz", async (c) => {
  * @param allowedIps Optional CIDR-aware IP allowlist (issue #427). When set,
  *   requests from any other remote address get a bare 403 before the Hono
  *   bridge even runs. Unset preserves today's open behavior.
+ * @param host Address to listen on. Containers need 0.0.0.0 to be scraped.
  */
 export function createMetricsServer(
     port: number,
     db?: Database.Database,
     rpcClient?: StellarRpcClient,
     allowedIps?: string[],
+    host = "127.0.0.1",
 ): void {
     // Replace any existing server so the caller gets a clean restart.
     if (activeServer) {
@@ -227,7 +229,11 @@ export function createMetricsServer(
         });
     });
 
-    server.listen(port, "127.0.0.1");
+    // Without a listener, a port already in use would crash the whole daemon.
+    server.on("error", (error) => {
+        ipAllowlistLogger.error(`Metrics server stopped: ${error.message}`);
+    });
+    server.listen(port, host);
     activeServer = server;
 }
 

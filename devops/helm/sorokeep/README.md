@@ -189,7 +189,8 @@ Repository inspection (see the issue's inspection phase) confirmed:
 * **`/healthz` does not exist anywhere in the application.**
 * **`/readyz` exists** (`src/observability/server.ts`) but is opt-in
   (only started when `--metrics-port` is passed — this chart does not
-  pass it) and binds to `127.0.0.1` only, which an `httpGet` Kubernetes
+  pass it) and listens on `127.0.0.1` unless
+  `--metrics-host` is passed too, which an `httpGet` Kubernetes
   probe (executed by the kubelet against the pod IP, outside the
   container's own network namespace) cannot reach.
 

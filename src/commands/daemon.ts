@@ -13,12 +13,14 @@ export function registerDaemonCommand(program: Command): void {
         .option("--interval <ms>", "Polling interval in milliseconds")
         .option("-r, --rpc-url <url>", "Custom RPC endpoint URL")
         .option("--metrics-port <port>", "Port for the Prometheus /metrics HTTP server (off by default)")
+        .option("--metrics-host <address>", "Address the metrics server listens on; use 0.0.0.0 inside a container", "127.0.0.1")
         .option("--log-format <format>", "Log output format: 'pretty' (human-readable) or 'json' (structured)", "pretty")
         .action(async (options: {
             network?: string;
             interval?: string;
             rpcUrl?: string;
             metricsPort?: string;
+            metricsHost: string;
             logFormat: string;
         }) => {
             const config = loadConfig();
@@ -69,7 +71,7 @@ export function registerDaemonCommand(program: Command): void {
                 console.log(`  RPC:       ${chalk.cyan(options.rpcUrl)}`);
             }
             if (metricsPort !== undefined) {
-                console.log(`  Metrics:   ${chalk.cyan(`http://127.0.0.1:${metricsPort}/metrics`)}`);
+                console.log(`  Metrics:   ${chalk.cyan(`http://${options.metricsHost}:${metricsPort}/metrics`)}`);
             }
             console.log();
             console.log(chalk.dim("  Press Ctrl+C to stop.\n"));
@@ -93,6 +95,7 @@ export function registerDaemonCommand(program: Command): void {
                 intervalMs,
                 rpcUrl: options.rpcUrl,
                 metricsPort,
+                metricsHost: options.metricsHost,
                 feeSponsorSecret: config.feeSponsorSecret,
                 onCycle: (result, error) => {
                     const timestamp = new Date().toLocaleTimeString();
