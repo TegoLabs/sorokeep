@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- `sorokeep check` looks at the network instead of the last saved reading. It passed when a contract had never been checked, had no entries, or `--fail-under` was not a number
+- The GitHub Action works: it called `check` with options that did not exist, and its script could not run on GitHub's Linux machines. CI now runs it
 - Backups restore fee ceilings, predictive cycles, extra alert targets, per-entry-type policies, budget pools, digests, group poll intervals and policy history; they were dropped without warning
 - A backup from an older version can be restored after upgrading
 - A contract upgrade is followed: the daemon watches and extends the code the contract runs now. It kept paying for the old code and never watched the new code

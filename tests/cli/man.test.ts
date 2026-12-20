@@ -13,7 +13,7 @@ describe("CLI man page generation", () => {
       ["alerts", "Manage alert configurations"],
       ["budget", "Manage monthly spending bounds for contracts"],
       ["channels", "Manage channel accounts for fee bumping and transaction parallelism"],
-      ["check", "Check TTL health for a watched contract (CI-friendly, can be forced)"],
+      ["check", "Check a contract's TTLs on the network now, and fail if any is too low (for CI)"],
       ["completion", "Generate or query shell completion suggestions"],
       ["costs", "Show rent costs and extension history for a contract"],
       ["daemon", "Start the monitoring daemon — polls contracts at a fixed interval"],

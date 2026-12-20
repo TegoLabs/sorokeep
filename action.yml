@@ -58,4 +58,5 @@ runs:
         SOROKEEP_THRESHOLD: ${{ inputs.threshold }}
         SOROKEEP_RPC_URL: ${{ inputs.rpc-url }}
         GITHUB_ACTION_PATH: ${{ github.action_path }}
-      run: ${{ github.action_path }}/action/entrypoint.sh
+      # Through bash, because the script is not marked executable in git.
+      run: bash "${{ github.action_path }}/action/entrypoint.sh"

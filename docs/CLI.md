@@ -118,7 +118,7 @@ sorokeep status <contract-id>
 
 ### `sorokeep check <contract-id>`
 
-Check TTL health for a watched contract. Designed for CI/CD environments.
+Check a contract's TTLs on the network right now, for CI pipelines. The contract does not need to be watched first; if it is, its tracked storage entries are checked as well. Exits with code 1 if any TTL is too low, an entry is missing or expired, or the check could not be made.
 
 ```bash
 sorokeep check <contract-id> [options]
@@ -126,8 +126,11 @@ sorokeep check <contract-id> [options]
 
 | Option | Description |
 |--------|-------------|
-| `--force` | Bypass CI TTL failures and exit with code 0 |
 | `--fail-under <ledgers>` | **(Required)** Exit with code 1 if any entry TTL is below this many ledgers |
+| `--network <network>` | Network to check (default: the watched contract's network, or `testnet`) |
+| `-r, --rpc-url <url>` | Custom Stellar RPC endpoint |
+| `--force` | Report the result but always exit 0 |
+| `--json` | Machine-readable output |
 
 ---
 

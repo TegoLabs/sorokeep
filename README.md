@@ -404,7 +404,7 @@ Inspect on-chain state directly. Can parse Stellar Asset Contract (SAC) token ba
 
 ### `sorokeep check`
 
-Perform an ad-hoc, one-off execution of the monitoring cycle without starting the long-running daemon.
+Check a contract's TTLs on the network right now, for CI pipelines. The contract does not need to be watched first; if it is, its tracked storage entries are checked as well. Exits with code 1 if any TTL is too low, an entry is missing or expired, or the check could not be made.
 
 ```bash
 sorokeep check <contract-id> [options]
@@ -412,8 +412,11 @@ sorokeep check <contract-id> [options]
 
 | Option | Description |
 |--------|-------------|
-| `--fail-under <ledgers>` | Exit with code 1 if any entry TTL is below this many ledgers (required) |
-| `--force` | Bypass CI TTL failures and exit 0 even when entries are below the threshold. Use in CI pipelines where you want to report TTL health without failing the build. |
+| `--fail-under <ledgers>` | **(Required)** Exit with code 1 if any entry TTL is below this many ledgers |
+| `--network <network>` | Network to check (default: the watched contract's network, or `testnet`) |
+| `-r, --rpc-url <url>` | Custom Stellar RPC endpoint |
+| `--force` | Report the result but always exit 0 |
+| `--json` | Machine-readable output |
 
 > **Note:** `--force` on `check` is different from the global `--yes` flag. `--force` overrides the exit code for CI/CD workflows; `--yes` skips interactive confirmation prompts on destructive commands.
 
@@ -848,7 +851,7 @@ Pass `--rpc-url <url>` to `sorokeep watch` or `sorokeep daemon`, or set `rpcUrl`
 
 ### Can I run a monitoring pass without the daemon?
 
-Yes — `sorokeep check <contract-id> --fail-under <ledgers>` runs a single monitoring cycle ad hoc and exits with code 1 if any tracked entry is below that TTL. Use `--force` in CI when you want to report TTL health without failing the build.
+Yes — `sorokeep check <contract-id> --fail-under <ledgers>` looks at the network once and exits with code 1 if any entry is below that TTL. It sends no alerts and extends nothing. Use `--force` in CI when you want to report TTL health without failing the build.
 
 ### How do I restore an archived entry?
 
