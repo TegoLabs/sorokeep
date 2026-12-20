@@ -19,8 +19,8 @@ export interface SorokeepDaemonArgs {
     sshCidrBlocks?: string[];
 }
 
-/** v1.1.0. Keep in step with `sorokeep_ref` in devops/terraform/variables.tf. */
-const DEFAULT_SOROKEEP_REF = "cc8dfaaa758365a701370397d963301194c2e0ea";
+/** The first commit with protocol 30 support. Keep in step with `sorokeep_ref` in devops/terraform/variables.tf. */
+const DEFAULT_SOROKEEP_REF = "8a0ed00852d9406f532335069e08ea676dd2a2e2";
 
 export class SorokeepDaemon extends pulumi.ComponentResource {
     public readonly instanceId: pulumi.Output<string>;

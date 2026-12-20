@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
 
 ### Changed
+- Terraform and Pulumi install a commit with protocol 30 support by default. v1.1.0, the earlier default, cannot read the current networks
 - **Terraform and Pulumi: run `sorokeep db export` on your server and keep the file before applying this version.** It replaces the server, and the database was on it. From now on the database has its own disk and survives, and a new `sorokeep_ref` really is deployed; earlier it had no effect on a running server
 - Slack alerts require an incoming webhook URL. The documented `slackToken` and `SOROKEEP_SLACK_TOKEN` were never used, and channel names such as `#alerts` were accepted but could not be delivered to
 - `docker compose up` runs the daemon for testnet and reads keys and tokens from `.env`; the private network moved to `docker-compose.devnet.yaml`. Prometheus and Grafana listen on 127.0.0.1 only

@@ -64,9 +64,9 @@ variable "aws_secrets_manager_arn" {
 }
 
 variable "sorokeep_ref" {
-  description = "Full commit SHA of TegoLabs/sorokeep to build (default: v1.1.0). Tags and branches are rejected because they can be moved."
+  description = "Full commit SHA of TegoLabs/sorokeep to build (default: the first commit with protocol 30 support and the fixes listed in CHANGELOG.md). Tags and branches are rejected because they can be moved."
   type        = string
-  default     = "cc8dfaaa758365a701370397d963301194c2e0ea"
+  default     = "8a0ed00852d9406f532335069e08ea676dd2a2e2"
 
   validation {
     condition     = can(regex("^[0-9a-f]{40}$", var.sorokeep_ref))
