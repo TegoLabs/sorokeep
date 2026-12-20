@@ -4,6 +4,7 @@
 #
 #   bash azure.sh start     create the server and start the test
 #   bash azure.sh status    show how it is going, or the result
+#   bash azure.sh restart   start the test again from zero, with the newest version
 #   bash azure.sh delete    delete the server and everything that belongs to it
 set -euo pipefail
 GROUP=sorokeep-soak
@@ -12,7 +13,7 @@ SIZES="${SIZES:-Standard_B1ms Standard_B2als_v2 Standard_B2s Standard_B2as_v2 St
 
 case "${1:-}" in
 start)
-    [ "$(az group exists --name $GROUP)" = false ] || { echo "It already exists. See: status, delete"; exit 1; }
+    [ "$(az group exists --name $GROUP)" = false ] || { echo "It already exists. See: status, restart, delete"; exit 1; }
     curl -fsSL https://raw.githubusercontent.com/TegoLabs/sorokeep/main/tests/soak/server.sh -o /tmp/soak-server.sh
     # Student subscriptions only allow some regions, and a policy lists them.
     allowed=$(az policy assignment list --query "[].parameters.listOfAllowedLocations.value[]" --output tsv 2>/dev/null || true)
@@ -45,12 +46,18 @@ status)
         --scripts 'systemctl is-active soak; cat /var/lib/soak/report.md 2>/dev/null || { journalctl -u soak -n 15 --no-pager; tail -n 5 /var/lib/soak/daemon.log || tail -n 15 /var/log/cloud-init-output.log; }' \
         --query 'value[0].message' --output tsv
     ;;
+restart)
+    echo "Installing the newest version. This takes a few minutes..."
+    az vm run-command invoke --resource-group $GROUP --name soak --command-id RunShellScript \
+        --scripts 'systemctl stop soak; rm -rf /var/lib/soak; curl -fsSL https://raw.githubusercontent.com/TegoLabs/sorokeep/main/tests/soak/server.sh -o /tmp/server.sh && bash /tmp/server.sh 2>&1 | tail -n 15' \
+        --query 'value[0].message' --output tsv
+    ;;
 delete)
     az group delete --name $GROUP --yes
     echo "Deleted."
     ;;
 *)
-    echo "Usage: bash azure.sh start|status|delete"
+    echo "Usage: bash azure.sh start|status|restart|delete"
     exit 1
     ;;
 esac
