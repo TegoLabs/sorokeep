@@ -15,7 +15,6 @@ const { mockGetDatabase } = vi.hoisted(() => ({
 
 let mockDb: DatabaseType.Database;
 let tempDir: string;
-let originalSlackToken: string | undefined;
 let originalTelegramToken: string | undefined;
 
 vi.mock("../../src/db/database.js", async (importOriginal) => {
@@ -36,9 +35,7 @@ vi.mock("../../src/rpc/client.js", () => ({
 
 describe("runDiagnostics", () => {
   beforeEach(() => {
-    originalSlackToken = process.env.SOROKEEP_SLACK_TOKEN;
     originalTelegramToken = process.env.SOROKEEP_TELEGRAM_BOT_TOKEN;
-    delete process.env.SOROKEEP_SLACK_TOKEN;
     delete process.env.SOROKEEP_TELEGRAM_BOT_TOKEN;
 
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sorokeep-doctor-test-"));
@@ -51,11 +48,6 @@ describe("runDiagnostics", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    if (originalSlackToken === undefined) {
-      delete process.env.SOROKEEP_SLACK_TOKEN;
-    } else {
-      process.env.SOROKEEP_SLACK_TOKEN = originalSlackToken;
-    }
     if (originalTelegramToken === undefined) {
       delete process.env.SOROKEEP_TELEGRAM_BOT_TOKEN;
     } else {
@@ -83,8 +75,8 @@ describe("runDiagnostics", () => {
     });
     insertAlertConfig(mockDb, {
       contract_id: "C123",
-      channel_type: "slack",
-      channel_target: "#alerts",
+      channel_type: "telegram",
+      channel_target: "-100123",
       threshold_ledgers: 1000,
     });
 
@@ -93,7 +85,7 @@ describe("runDiagnostics", () => {
 
     expect(credentialCheck).toBeDefined();
     expect(credentialCheck?.status).toBe("warn");
-    expect(credentialCheck?.detail).toContain("SOROKEEP_SLACK_TOKEN");
+    expect(credentialCheck?.detail).toContain("SOROKEEP_TELEGRAM_BOT_TOKEN");
   });
 
   it("reports a schema failure when the database schema is outdated", async () => {

@@ -47,8 +47,6 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
 
 function getRequiredCredentialEnvVar(channelType: string): string | undefined {
   switch (channelType) {
-    case "slack":
-      return "SOROKEEP_SLACK_TOKEN";
     case "telegram":
       return "SOROKEEP_TELEGRAM_BOT_TOKEN";
     default:

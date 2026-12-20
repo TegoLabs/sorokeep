@@ -22,7 +22,7 @@ Render Blueprints allow you to define and manage your infrastructure as code usi
 1. Commit and push the blueprint to your repository: `devops/render/render.yaml`
 2. Go to the **Blueprints** section in the Render Dashboard and click **New Blueprint Instance**.
 3. Connect your repository. Render will automatically detect the blueprint and configure the Background Worker with a 1 GB persistent disk.
-4. Fill in any required environment variables (e.g. `SOROKEEP_TELEGRAM_BOT_TOKEN`, `SOROKEEP_SLACK_TOKEN`) and click **Apply**.
+4. Fill in any required environment variables (e.g. `SOROKEEP_TELEGRAM_BOT_TOKEN`) and click **Apply**.
 
 ---
 
@@ -53,7 +53,6 @@ Configure these in the Render dashboard under your service's **Environment** tab
 | Variable | Type | Description |
 |---|---|---|
 | `SOROKEEP_TELEGRAM_BOT_TOKEN` | string | Token for Telegram alert delivery |
-| `SOROKEEP_SLACK_TOKEN` | string | Incoming Slack webhook URL for Slack alert delivery |
 | `SOROKEEP_SMTP_HOST` | string | SMTP server hostname for email alerts |
 | `SOROKEEP_SMTP_PORT` | number | SMTP server port |
 | `SOROKEEP_SMTP_USER` | string | SMTP authentication username |

@@ -63,7 +63,6 @@ Settings are stored in `~/.sorokeep/config.yaml`.
 | `network` | string | The Stellar network to use (`testnet` or `mainnet`) | `testnet` |
 | `rpcUrl` | string | Override the default network RPC URL | — |
 | `pollingIntervalSeconds` | number | Interval for the daemon in seconds | `300` |
-| `slackToken` | string | Slack Bot User OAuth Token (`xoxb-...`) | — |
 
 **Example `~/.sorokeep/config.yaml`:**
 
@@ -71,7 +70,6 @@ Settings are stored in `~/.sorokeep/config.yaml`.
 network: mainnet
 rpcUrl: https://soroban-rpc.stellar.org
 pollingIntervalSeconds: 600
-slackToken: xoxb-your-slack-token
 ```
 
 ### Environment Variables
@@ -80,7 +78,6 @@ Environment variables take precedence over the configuration file.
 
 | Variable | Description |
 |----------|-------------|
-| `SOROKEEP_SLACK_TOKEN` | Slack Bot User OAuth Token |
 | `STELLAR_SECRET_KEY` | A Stellar secret key (often used with `sorokeep guard --keypair-env STELLAR_SECRET_KEY`) |
 
 ---
@@ -168,7 +165,7 @@ sorokeep alerts add [options]
 | `--contract <id>` | **(Required)** The contract ID to alert on |
 | `--type <type>` | **(Required)** Notification channel: `webhook`, `slack`, `discord`, `telegram`, or `pagerduty` |
 | `--url <url>` | Webhook URL (required for `webhook` or `discord`) |
-| `--channel <channel>` | Slack or Telegram channel name/ID (required for `slack` or `telegram`) |
+| `--channel <channel>` | Slack incoming webhook URL, or Telegram chat ID (required for `slack` or `telegram`) |
 | `--routing-key <key>` | PagerDuty integration key (required for `pagerduty`) |
 | `--secret <secret>` | HMAC secret for webhook signing (auto-generated if omitted for webhooks) |
 | `--threshold <ledgers>` | TTL threshold in number of ledgers (for TTL-based alerts) |
@@ -370,7 +367,6 @@ WorkingDirectory=/home/<your-user>/sorokeep
 ExecStart=/usr/local/bin/sorokeep daemon --network mainnet --log-format json
 Restart=always
 Environment=STELLAR_SECRET_KEY=S...
-Environment=SOROKEEP_SLACK_TOKEN=xoxb-...
 
 [Install]
 WantedBy=multi-user.target

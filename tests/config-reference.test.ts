@@ -14,7 +14,6 @@ describe("Config Reference Documentation", () => {
             "network",
             "rpcUrl",
             "pollingIntervalSeconds",
-            "slackToken",
             "telegramBotToken",
             "templatesPath",
             "monthlyBudgetXlm",

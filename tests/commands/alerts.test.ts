@@ -107,7 +107,7 @@ describe("alerts command", () => {
                 "--type", "webhook",
                 "--url", "https://example.com/webhook",
                 "--threshold", "1000",
-                "--target", "slack:#ops-alerts",
+                "--target", "slack:https://hooks.slack.com/services/ops-alerts",
                 "--target", "pagerduty:pd-routing-key",
             ]);
 
@@ -118,7 +118,7 @@ describe("alerts command", () => {
             expect(targets).toHaveLength(2);
             expect(targets.map((t) => `${t.channel_type}:${t.channel_target}`).sort()).toEqual([
                 "pagerduty:pd-routing-key",
-                "slack:#ops-alerts",
+                "slack:https://hooks.slack.com/services/ops-alerts",
             ]);
         });
 
@@ -127,7 +127,7 @@ describe("alerts command", () => {
                 "alerts", "add",
                 "--contract", contractID,
                 "--threshold", "1000",
-                "--target", "slack:#ops-alerts",
+                "--target", "slack:https://hooks.slack.com/services/ops-alerts",
                 "--target", "webhook:https://example.com/hook",
             ]);
 
@@ -135,7 +135,7 @@ describe("alerts command", () => {
             expect(configs).toHaveLength(1);
             expect(configs[0]).toMatchObject({
                 channel_type: "slack",
-                channel_target: "#ops-alerts",
+                channel_target: "https://hooks.slack.com/services/ops-alerts",
             });
 
             const targets = getAlertConfigTargets(mockDb, configs[0]!.id);
@@ -146,12 +146,20 @@ describe("alerts command", () => {
             });
         });
 
+        it.each([["--type", "slack", "--channel", "#alerts"], ["--target", "slack:#alerts"]])(
+            "refuses a Slack channel name, which could never be delivered to (%s %s)",
+            (...target) => {
+                expect(() => parse(["alerts", "add", "--contract", contractID, ...target, "--threshold", "2000"])).toThrow();
+                expect(getAlertConfigsForContract(mockDb, contractID)).toHaveLength(0);
+            },
+        );
+
         it("writes a slack alert to SQLite", () => {
             parse([
                 "alerts", "add",
                 "--contract", contractID,
                 "--type", "slack",
-                "--channel", "#alerts-channel",
+                "--channel", "https://hooks.slack.com/services/alerts-channel",
                 "--threshold", "2000",
             ]);
 
@@ -160,7 +168,7 @@ describe("alerts command", () => {
             expect(configs[0]).toMatchObject({
                 contract_id: contractID,
                 channel_type: "slack",
-                channel_target: "#alerts-channel",
+                channel_target: "https://hooks.slack.com/services/alerts-channel",
                 threshold_ledgers: 2000,
             });
         });
@@ -258,7 +266,7 @@ describe("alerts command", () => {
                 "alerts", "add",
                 "--contract", contractID,
                 "--type", "slack",
-                "--channel", "#alerts",
+                "--channel", "https://hooks.slack.com/services/alerts",
                 "--threshold", "1000",
             ]);
 
@@ -878,7 +886,7 @@ describe("alerts command", () => {
             insertAlertConfig(mockDb, {
                 contract_id: contractID,
                 channel_type: "slack",
-                channel_target: "#alerts-channel",
+                channel_target: "https://hooks.slack.com/services/alerts-channel",
                 threshold_ledgers: 2000,
             });
             const allConfigs = getAlertConfigsForContract(mockDb, contractID);
@@ -897,7 +905,7 @@ describe("alerts command", () => {
             expect(mockDeliverSingleAlert).toHaveBeenCalledTimes(1);
             const [channelType, channelTarget] = mockDeliverSingleAlert.mock.calls[0]!;
             expect(channelType).toBe("slack");
-            expect(channelTarget).toBe("#alerts-channel");
+            expect(channelTarget).toBe("https://hooks.slack.com/services/alerts-channel");
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("Test alert delivered successfully")
             );
@@ -971,7 +979,7 @@ describe("alerts command", () => {
             insertAlertConfig(mockDb, {
                 contract_id: contractID,
                 channel_type: "slack",
-                channel_target: "#ops-alerts",
+                channel_target: "https://hooks.slack.com/services/ops-alerts",
                 threshold_ledgers: 2000,
             });
         });
@@ -991,7 +999,7 @@ describe("alerts command", () => {
             expect(mockDeliverSingleAlert.mock.calls[0]![0]).toBe("webhook");
             expect(mockDeliverSingleAlert.mock.calls[0]![1]).toBe("https://example.com/webhook");
             expect(mockDeliverSingleAlert.mock.calls[1]![0]).toBe("slack");
-            expect(mockDeliverSingleAlert.mock.calls[1]![1]).toBe("#ops-alerts");
+            expect(mockDeliverSingleAlert.mock.calls[1]![1]).toBe("https://hooks.slack.com/services/ops-alerts");
 
             for (const [, , event] of mockDeliverSingleAlert.mock.calls) {
                 expect(event.type).toBe("threshold_crossed");
@@ -1062,7 +1070,7 @@ describe("alerts command", () => {
             insertAlertConfig(mockDb, {
                 contract_id: contractID,
                 channel_type: "slack",
-                channel_target: "#ops-alerts",
+                channel_target: "https://hooks.slack.com/services/ops-alerts",
                 threshold_ledgers: 2000,
             });
             insertAlertConfig(mockDb, {
@@ -1184,7 +1192,7 @@ describe("alerts command", () => {
             const configId = insertAlertConfig(mockDb, {
                 contract_id: contractID,
                 channel_type: "slack",
-                channel_target: "#ops-alerts",
+                channel_target: "https://hooks.slack.com/services/ops-alerts",
                 threshold_ledgers: 500,
             });
 

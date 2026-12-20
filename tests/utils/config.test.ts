@@ -22,7 +22,6 @@ describe("Config", () => {
             expect(config.network).toBe("testnet");
             expect(config.pollingIntervalSeconds).toBe(300);
             expect(config.rpcUrl).toBeUndefined();
-            expect(config.slackToken).toBeUndefined();
         });
 
         it("loads config from a YAML file", () => {
@@ -31,14 +30,12 @@ describe("Config", () => {
                 "network: mainnet",
                 "pollingIntervalSeconds: 600",
                 "rpcUrl: https://custom.rpc.example.com",
-                "slackToken: xoxb-test-token",
             ].join("\n"));
 
             const config = loadConfig(TEST_CONFIG_PATH);
             expect(config.network).toBe("mainnet");
             expect(config.pollingIntervalSeconds).toBe(600);
             expect(config.rpcUrl).toBe("https://custom.rpc.example.com");
-            expect(config.slackToken).toBe("xoxb-test-token");
         });
 
         it("applies defaults for missing fields in YAML", () => {

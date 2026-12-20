@@ -53,7 +53,7 @@ export function registerAlertsCommand(program: Command): void {
         .option("--tag <tag>", "Apply a TTL alert config to all contracts with this tag (mutually exclusive with --contract)")
         .option("--type <type>", "The notification channel type ('webhook', 'slack', 'discord', 'telegram', or 'pagerduty')")
         .option("--url <url>", "Webhook URL (required if --type is webhook or discord)")
-        .option("--channel <channel>", "Slack channel (required if --type is slack)")
+        .option("--channel <channel>", "Slack incoming webhook URL, or a Telegram chat ID (required for those types)")
         .option("--routing-key <key>", "PagerDuty integration key (required if --type is pagerduty)")
         .option("--target <type:target>", "Additional targets (repeatable)", (val, prev: string[]) => prev.concat([val]), [])
         .option("--secret <secret>", "HMAC secret for webhook signing (auto-generated if omitted for webhooks)")
@@ -80,6 +80,17 @@ export function registerAlertsCommand(program: Command): void {
             if (contractId && tag) {
                 console.error(chalk.red("Error: --contract and --tag are mutually exclusive."));
                 process.exit(1);
+            }
+
+            const slackTargets = [
+                ...(options.type === "slack" && options.channel ? [options.channel as string] : []),
+                ...(options.target as string[]).filter((t) => t.startsWith("slack:")).map((t) => t.slice("slack:".length)),
+            ];
+            if (slackTargets.some((target) => !target.startsWith("https://"))) {
+                console.error(chalk.red("Error: Slack alerts need an incoming webhook URL (https://hooks.slack.com/services/...), not a channel name."));
+                console.error(chalk.dim("Create one at https://api.slack.com/messaging/webhooks"));
+                process.exit(1);
+                return;
             }
 
             // Determine if this is a TTL alert or resource alert

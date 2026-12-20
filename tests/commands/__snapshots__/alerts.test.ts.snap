@@ -11,7 +11,7 @@ Alert History — sample-contract
 exports[`alerts command > snapshot tests > matches snapshot for alerts list table 1`] = `
 "  Alert Configurations for sample-contract
   ID: 1    | Type: webhook  | Target: https://example.com/webhook    | Threshold: 1,000 ledgers
-  ID: 2    | Type: slack    | Target: #ops-alerts                    | Threshold: 2,000 ledgers
+  ID: 2    | Type: slack    | Target: https://hooks.slack.com/services/ops-alerts | Threshold: 2,000 ledgers
   ID: 3    | Type: discord  | Target: https://discord.com/api/webhooks/123/abc | Threshold: 500 ledgers [signed]"
 `;
 

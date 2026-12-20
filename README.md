@@ -234,7 +234,7 @@ sorokeep alerts add [options]
 | `--contract <id>`       | Contract ID to alert on (required)                           |
 | `--type <type>`         | `webhook` or `slack` (required)                              |
 | `--url <url>`           | Webhook POST URL (required for webhook)                      |
-| `--channel <channel>`   | Slack channel name or ID (required for slack)                |
+| `--channel <channel>`   | Slack incoming webhook URL (required for slack)              |
 | `--threshold <ledgers>` | Fire when remaining TTL drops below this (required)          |
 | `--secret <secret>`     | HMAC signing secret for webhooks (auto-generated if omitted) |
 
@@ -492,7 +492,7 @@ Sorokeep delivers alerts through multiple channels: **webhooks**, **Slack**, **D
 | ------------------- | ------------------------------------------------------------- | --------------------------------------- | ------------------------------ | ---------------- |
 | **Webhook**         | HMAC-SHA256 (`X-Sorokeep-Signature`) / Secret                 | Unlimited (target dependent)            | Generic JSON                   | Low              |
 | **Webhook v2**      | HMAC-SHA256 (`X-Sorokeep-Signature`) / Secret, custom headers | Unlimited (target dependent)            | Generic JSON                   | Low              |
-| **Slack**           | Bot OAuth Token (`xoxb-...`) / Webhook URL                    | 1 req/sec                               | Slack Block Kit JSON           | Low              |
+| **Slack**           | Incoming webhook URL                                          | 1 req/sec                               | Slack Block Kit JSON           | Low              |
 | **PagerDuty**       | Events API v2 Routing Key                                     | 120 req/min                             | PagerDuty Event v2 JSON        | Low              |
 | **Opsgenie**        | API Key                                                       | Plan-dependent                          | Opsgenie Alert API JSON        | Low              |
 | **Discord**         | Webhook URL                                                   | 30 req/min per webhook                  | Discord Embed JSON             | Low              |
@@ -579,25 +579,17 @@ The signing secret is auto-generated when you create a webhook alert (or you can
 
 ### Slack Delivery
 
-Slack alerts are sent via the [Slack Web API](https://api.slack.com/methods/chat.postMessage) using Block Kit for rich formatting. Messages include severity icons, contract details, remaining TTL, and actionable hints.
+Slack alerts are sent to a Slack [incoming webhook](https://api.slack.com/messaging/webhooks) using Block Kit. Messages include severity icons, contract details, remaining TTL, and actionable hints.
 
-**Setup:**
-
-1. Create a Slack app with `chat:write` scope at [api.slack.com/apps](https://api.slack.com/apps)
-2. Install the app to your workspace and copy the Bot User OAuth Token (`xoxb-...`)
-3. Provide the token via environment variable:
+1. Create a Slack app, turn on **Incoming Webhooks**, and add a webhook for the channel you want
+2. Use its URL as the target:
 
 ```bash
-export SOROKEEP_SLACK_TOKEN=xoxb-your-bot-token
+sorokeep alerts add --contract <id> --type slack \
+  --channel "https://hooks.slack.com/services/..." --threshold 10000
 ```
 
-Alternatively, store the token in your config file at `~/.sorokeep/config.yaml`:
-
-```yaml
-slackToken: "xoxb-your-bot-token"
-```
-
-The environment variable takes precedence over the config file.
+Anyone with that URL can post to the channel, so treat it as a secret.
 
 ### Retry Policy
 
@@ -677,13 +669,12 @@ Sorokeep stores user configuration in `~/.sorokeep/config.yaml`:
 ```yaml
 network: testnet
 pollingIntervalSeconds: 300
-slackToken: "xoxb-..." # Optional — can also use SOROKEEP_SLACK_TOKEN env var
 rpcUrl: "https://..." # Optional — overrides network default
 ```
 
 For a complete list of all supported fields (including integrations like Telegram, Vault, and Templates) and their environment variable overrides, see the [Configuration Reference](docs/config-reference.md).
 
-The config file is created with `0600` permissions (owner read/write only) to protect sensitive values like the Slack token.
+The config file is created with `0600` permissions (owner read/write only) to protect sensitive values like the Telegram bot token.
 
 ## Project Structure
 
@@ -774,7 +765,7 @@ npx vitest
 - **Extension** — TTL extension, auto-extension policy evaluation, restore, cost recording, budget enforcement
 - **Alert Dispatcher** — Channel routing, retry logic, max retry cap, abandoned alerts (Slack, Discord, Telegram, Webhook, PagerDuty)
 - **Webhook** — HMAC-SHA256 signing, timeout handling, HTTP error responses
-- **Slack** — Token resolution, Block Kit structure, `body.ok` validation
+- **Slack** — Block Kit structure, HTTP error responses
 - **CLI Commands** — Alerts, budget, guard, costs, watch, status, daemon, check, restore, db, channels
 - **Config** — Load/save, defaults, parse failure handling, file permissions
 - **Daemon** — Start/stop, re-entrance guard, cycle error isolation
@@ -826,7 +817,7 @@ Create the alert configuration, then run `sorokeep alerts test --id <alert-confi
 
 ### Can one alert go to more than one destination?
 
-Yes. For TTL alerts, repeat `--target <type:target>` when running `sorokeep alerts add`, for example `--target webhook:https://... --target slack:alerts`. Resource alerts currently support only their primary target.
+Yes. For TTL alerts, repeat `--target <type:target>` when running `sorokeep alerts add`, for example `--target webhook:https://... --target slack:https://hooks.slack.com/services/...`. Resource alerts currently support only their primary target.
 
 ### Why did an alert not arrive immediately?
 
