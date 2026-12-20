@@ -62,9 +62,10 @@ export function getCycleBudget(db: Database.Database, contractId: string): Budge
 /**
  * Run an operation that pays a fee outside the daemon (a manual extension or
  * restore) and count that fee against whatever budget covers the contract: its
- * shared pool, or else its own.
+ * shared pool, or else its own. When the result was never seen, count the most it
+ * can have cost rather than under-count spending.
  */
-export async function trackSpend<T extends { feeCharged?: number }>(
+export async function trackSpend<T extends { feeCharged?: number; outcomeUnknown?: boolean; estimatedFee?: number }>(
     db: Database.Database,
     contractId: string,
     operation: () => Promise<T>,
@@ -74,9 +75,10 @@ export async function trackSpend<T extends { feeCharged?: number }>(
     getCycleBudget(db, contractId);
 
     const result = await operation();
-    if (result.feeCharged) {
+    const fee = result.feeCharged ?? (result.outcomeUnknown ? result.estimatedFee : undefined);
+    if (fee) {
         const billingCycle = currentBillingCycle();
-        const xlm = result.feeCharged / 10_000_000;
+        const xlm = fee / 10_000_000;
 
         const pooled = db.prepare(`
             UPDATE shared_budget_pools

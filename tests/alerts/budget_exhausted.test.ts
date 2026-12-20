@@ -218,6 +218,17 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
         );
     });
 
+    it("tries again in the next cycle when the alert could not be delivered", async () => {
+        upsertBudget(db, { contract_id: "CONTRACT1", billing_cycle: currentCycle, limit_xlm: 1.0, spent_xlm: 0.8 });
+        insertAlertConfig(db, {
+            contract_id: "CONTRACT1", channel_type: "webhook", channel_target: "https://example.com/hook", threshold_ledgers: 20000,
+        });
+        mockDeliverSingleAlert.mockResolvedValueOnce(false);
+
+        for (let i = 0; i < 3; i++) await runAutoExtensions(db, "testnet");
+        expect(mockDeliverSingleAlert).toHaveBeenCalledTimes(2);
+    });
+
     it("does NOT fire a budget_exhausted alert when spend is comfortably within budget", async () => {
         // Budget: limit=100 XLM, spent=0.1 XLM. Fee=0.5 XLM → well within budget
         upsertBudget(db, { contract_id: "CONTRACT1", billing_cycle: currentCycle, limit_xlm: 100, spent_xlm: 0.1 });

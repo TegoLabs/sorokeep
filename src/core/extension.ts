@@ -178,7 +178,8 @@ export interface RestoreResult {
     minResourceFee?: number;
     /** Fee charged in stroops. */
     feeCharged?: number;
-
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
 }
 
 export async function simulateExtension(
@@ -303,6 +304,7 @@ export async function extendEntries(
             error: txResult.error,
             feeCharged: txResult.feeCharged,
             outcomeUnknown: txResult.outcomeUnknown,
+            estimatedFee: txResult.estimatedFee,
         };
     }
 
@@ -405,25 +407,32 @@ export async function extendEntries(
     };
 }
 
-/** Budget alerts already sent, so a blocked contract does not alert every cycle. */
+/** Budget alerts sent or being sent, so a blocked contract does not alert every cycle. */
 const budgetAlertsSent = new WeakMap<Database.Database, Set<string>>();
 
-/** Alert a contract's channels that its budget is used up: once per month and limit. */
+/**
+ * Alert a contract's channels that its budget is used up: once per month and
+ * limit. A channel that could not be reached is tried again next cycle.
+ */
 function notifyBudgetExhausted(
     db: Database.Database,
     event: ReturnType<typeof buildBudgetExhaustedAlertEvent>,
 ): void {
     const sent = budgetAlertsSent.get(db) ?? new Set<string>();
     budgetAlertsSent.set(db, sent);
-    const key = `${event.contractId}:${event.budget.billingCycle}:${event.budget.limitXlm}`;
-    if (sent.has(key)) return;
-    sent.add(key);
 
     for (const cfg of getAlertConfigsForContract(db, event.contractId)) {
         if (!cfg.enabled) continue;
         for (const target of [cfg, ...getAlertConfigTargets(db, cfg.id)]) {
+            const key = [event.contractId, event.budget.billingCycle, event.budget.limitXlm, target.channel_type, target.channel_target].join(":");
+            if (sent.has(key)) continue;
+            sent.add(key);
             deliverSingleAlert(target.channel_type, target.channel_target, event, cfg.webhook_secret)
+                .then((delivered) => {
+                    if (!delivered) sent.delete(key);
+                })
                 .catch((err: unknown) => {
+                    sent.delete(key);
                     logger.warn(
                         `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
                     );
@@ -908,10 +917,30 @@ export async function restoreEntries(
             txHash: txResult.txHash || undefined,
             error: txResult.error,
             feeCharged: txResult.feeCharged,
+            outcomeUnknown: txResult.outcomeUnknown,
+            estimatedFee: txResult.estimatedFee,
         };
     }
 
-    const freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    const paid = {
+        success: true,
+        contractId,
+        txHash: txResult.txHash,
+        ledger: txResult.ledger,
+        cpuInsns: txResult.cpuInsns,
+        memBytes: txResult.memBytes,
+        minResourceFee: txResult.minResourceFee,
+        feeCharged: txResult.feeCharged,
+    };
+
+    let freshTTLs;
+    try {
+        freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    } catch (err: any) {
+        // The restore is already paid for. The next monitor cycle reads the TTLs.
+        logger.warn(`Could not read back TTLs for ${contractId} after restoring: ${err.message}`);
+        return { ...paid, entriesRestored: entryKeyXdrs.length };
+    }
     const entries = getEntriesForContract(db, contractId);
     const entryMap = new Map(entries.map(e => [e.entry_key_xdr, e]));
 
@@ -940,17 +969,7 @@ export async function restoreEntries(
 
     logger.info(`Restore successful for ${contractId}: tx=${txResult.txHash}, entries=${restored}`);
 
-    return {
-        success: true,
-        contractId,
-        entriesRestored: restored,
-        txHash: txResult.txHash,
-        ledger: txResult.ledger,
-        cpuInsns: txResult.cpuInsns,
-        memBytes: txResult.memBytes,
-        minResourceFee: txResult.minResourceFee,
-        feeCharged: txResult.feeCharged,
-    };
+    return { ...paid, entriesRestored: restored };
 }
 
 // ─── Private helpers ──────────────────────────────────────────────────────────

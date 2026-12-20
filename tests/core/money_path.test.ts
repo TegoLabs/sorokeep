@@ -7,7 +7,7 @@ import type Database from "better-sqlite3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMonthlySpendProgress, setContractBudget, trackSpend } from "../../src/core/budget.js";
-import { clearSimulationCache, isRateLimited, runAutoExtensions, simulateExtension } from "../../src/core/extension.js";
+import { clearSimulationCache, isRateLimited, restoreEntries, runAutoExtensions, simulateExtension } from "../../src/core/extension.js";
 import { applyGuardPolicyByTag } from "../../src/core/fleet.js";
 import { getDatabaseForTesting } from "../../src/db/database.js";
 import {
@@ -24,6 +24,7 @@ const rpc = vi.hoisted(() => ({
     getEntryTTLs: vi.fn(),
     simulateExtension: vi.fn(),
     submitExtension: vi.fn(),
+    submitRestore: vi.fn(),
 }));
 vi.mock("../../src/rpc/client.js", () => ({ StellarRpcClient: vi.fn(() => rpc) }));
 
@@ -121,6 +122,25 @@ describe("budget set", () => {
         setContractBudget(db, "C1", 1);
         await trackSpend(db, "C1", async () => ({ feeCharged: 0.4 * XLM }));
         expect(getMonthlySpendProgress(db, "C1")!.spend).toBeCloseTo(0.4, 7);
+    });
+
+    it("counts the estimate when a manual operation's result was never seen", async () => {
+        seed();
+        setContractBudget(db, "C1", 1);
+        await trackSpend(db, "C1", async () => ({ outcomeUnknown: true, estimatedFee: 0.4 * XLM }));
+        expect(getMonthlySpendProgress(db, "C1")!.spend).toBeCloseTo(0.4, 7);
+    });
+
+    it.each([
+        ["the follow-up read fails", charged(0.2 * XLM), { success: true, entriesRestored: 1 }, 0.2],
+        ["its result was never seen", { success: false, txHash: "t", ledger: 0, outcomeUnknown: true, estimatedFee: 0.5 * XLM }, { success: false }, 0.5],
+    ])("counts a restore when %s", async (_name, submitted, expected, spend) => {
+        seed();
+        setContractBudget(db, "C1", 1);
+        rpc.submitRestore.mockResolvedValue(submitted);
+        rpc.getEntryTTLs.mockRejectedValue(new Error("RPC down"));
+        expect(await trackSpend(db, "C1", () => restoreEntries(db, "C1", ["key-0"], "S"))).toMatchObject(expected);
+        expect(getMonthlySpendProgress(db, "C1")!.spend).toBeCloseTo(spend, 7);
     });
 
     it("counts a manual operation against the shared pool when there is one", async () => {
