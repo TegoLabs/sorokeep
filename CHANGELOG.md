@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Auto-release workflow on version bump
 
 ### Security
+- The MCP rate limit, access token and metrics apply to every tool; `get_contract_status` and `get_extension_costs` bypassed them
 - `guard --tag --keypair S...` no longer writes the raw secret key to the database. Only `env:` and `vault:` references can be stored
 - Raw keys stored by earlier versions are erased when the database is opened or a backup is restored, with a notice naming the affected accounts. **Rotate those keys**, then re-run `guard --auto-extend` with `--keypair-env` or `--keypair-vault`: the daemon cannot extend those contracts until you do
 - Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
@@ -34,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- Backups restore fee ceilings, predictive cycles, extra alert targets, per-entry-type policies, budget pools, digests, group poll intervals and policy history; they were dropped without warning
+- A backup from an older version can be restored after upgrading
 - A contract upgrade is followed: the daemon watches and extends the code the contract runs now. It kept paying for the old code and never watched the new code
 - An alert that cannot be delivered is retried hourly while its problem lasts; it was dropped after five attempts (about 25 minutes)
 - Running `watch` again no longer erases the contract's name and tags or lifts a pause

@@ -10,13 +10,14 @@ import { instrumentMcpToolInvocations } from "../observability/metrics/mcp.js";
 import { resolveToken, verifyRequest, extractBearerToken } from "./auth.js";
 import { ToolRateLimiter, DEFAULT_REQUESTS_PER_MINUTE } from "./rateLimiter.js";
 import { applyMcpPermissions, READ_ONLY_ANNOTATIONS } from "./permissions.js";
+import { wrapToolHandlers } from "./wrapTools.js";
 import { getMcpMode, type SorokeepConfig } from "../utils/config.js";
 import { getLogger } from "../logging/index.js";
 
 const logger = getLogger().child({ component: "MCPServer" });
 
 /**
- * Wrap an MCP server's `.tool()` registration so every call is gated by
+ * Wrap an MCP server's tools so every call is gated by
  * `configuredToken` (issue #410). Enforcement is real, not cosmetic: it runs
  * on every tool invocation via the same interception point as the metrics
  * wrapper, and denies with McpError when a token is configured and missing
@@ -34,33 +35,21 @@ const logger = getLogger().child({ component: "MCPServer" });
 export function enforceMcpAuth<T extends { tool: (...args: any[]) => any }>(server: T, configuredToken: string | null): T {
     if (configuredToken === null) return server;
 
-    const originalTool = server.tool.bind(server);
-
-    server.tool = ((...args: any[]) => {
-        const toolName = args[0] as string;
-        const lastIndex = args.length - 1;
-        const originalCallback = args[lastIndex] as (...cbArgs: any[]) => unknown;
-
-        args[lastIndex] = async (...cbArgs: any[]) => {
-            const extra = cbArgs[cbArgs.length - 1] as { requestInfo?: unknown } | undefined;
-            if (extra?.requestInfo !== undefined) {
-                const provided = extractBearerToken(extra.requestInfo);
-                if (!verifyRequest(provided, configuredToken)) {
-                    logger.warn(`Rejected unauthenticated MCP tool call: ${toolName}`);
-                    throw new McpError(ErrorCode.InvalidRequest, "Unauthorized: missing or invalid bearer token");
-                }
+    return wrapToolHandlers(server, (toolName, handler) => async (...args) => {
+        const extra = args[args.length - 1] as { requestInfo?: unknown } | undefined;
+        if (extra?.requestInfo !== undefined) {
+            const provided = extractBearerToken(extra.requestInfo);
+            if (!verifyRequest(provided, configuredToken)) {
+                logger.warn(`Rejected unauthenticated MCP tool call: ${toolName}`);
+                throw new McpError(ErrorCode.InvalidRequest, "Unauthorized: missing or invalid bearer token");
             }
-            return originalCallback(...cbArgs);
-        };
-
-        return originalTool(...args);
-    }) as T["tool"];
-
-    return server;
+        }
+        return handler(...args);
+    });
 }
 
 /**
- * Wrap an MCP server's `.tool()` registration so every call is throttled by
+ * Wrap an MCP server's tools so every call is throttled by
  * a fixed-window rate limit, scoped per tool name (issue #411). Protects the
  * daemon's shared SQLite connection from a runaway AI loop or malicious
  * client hammering a tool. Enforcement runs on every real invocation via the
@@ -68,25 +57,13 @@ export function enforceMcpAuth<T extends { tool: (...args: any[]) => any }>(serv
  * transport (stdio or HTTP both call the wrapped callback per tool call).
  */
 export function enforceMcpRateLimit<T extends { tool: (...args: any[]) => any }>(server: T, limiter: ToolRateLimiter): T {
-    const originalTool = server.tool.bind(server);
-
-    server.tool = ((...args: any[]) => {
-        const toolName = args[0] as string;
-        const lastIndex = args.length - 1;
-        const originalCallback = args[lastIndex] as (...cbArgs: any[]) => unknown;
-
-        args[lastIndex] = async (...cbArgs: any[]) => {
-            if (!limiter.tryConsume(toolName)) {
-                logger.warn(`Rate limit exceeded for MCP tool: ${toolName}`);
-                throw new McpError(ErrorCode.InternalError, `Rate limit exceeded for tool ${toolName}. Try again later.`);
-            }
-            return originalCallback(...cbArgs);
-        };
-
-        return originalTool(...args);
-    }) as T["tool"];
-
-    return server;
+    return wrapToolHandlers(server, (toolName, handler) => async (...args) => {
+        if (!limiter.tryConsume(toolName)) {
+            logger.warn(`Rate limit exceeded for MCP tool: ${toolName}`);
+            throw new McpError(ErrorCode.InternalError, `Rate limit exceeded for tool ${toolName}. Try again later.`);
+        }
+        return handler(...args);
+    });
 }
 
 export async function invokeListWatchedContracts(db: Database.Database) {
@@ -96,8 +73,13 @@ export async function invokeListWatchedContracts(db: Database.Database) {
         const entries = getEntriesForContract(db, contract.id);
         const lastLedger = contract.last_checked_ledger ?? null;
 
-        let health: TTLStatus | "unknown" = "unknown";
-        if (entries.length > 0 && lastLedger != null) {
+        let health: TTLStatus | "missing" | "unknown" = "unknown";
+        if (entries.some((e) => e.missing_since_ledger != null)) {
+            // Not returned by the network: expired or gone, either way not healthy.
+            const expired = entries.some((e) =>
+                e.missing_since_ledger != null && e.live_until_ledger != null && e.live_until_ledger < e.missing_since_ledger);
+            health = expired ? "expired" : "missing";
+        } else if (entries.length > 0 && lastLedger != null) {
             const statuses = entries
                 .filter((e) => e.live_until_ledger != null)
                 .map((e) => classifyTTL(e.live_until_ledger - lastLedger));

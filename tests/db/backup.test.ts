@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { getDatabaseForTesting } from "../../src/db/database";
-import { exportDatabase, importDatabase } from "../../src/db/backup";
+import { exportDatabase, importDatabase, NOT_BACKED_UP } from "../../src/db/backup";
 import {
     insertContract,
     upsertEntry,
@@ -181,32 +181,58 @@ describe("database backup", () => {
     });
 
     describe("full-database export/import (all schema tables)", () => {
-        it("export contains every restorable table defined in schema.sql", () => {
+        it("exports every table in the database except those deliberately left out", () => {
             const db = getDatabaseForTesting();
-            const exported = exportDatabase(db);
+            const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+                .pluck().all() as string[];
 
-            expect(Object.keys(exported).sort()).toEqual([
-                "alert_configs",
-                "alerts_fired",
-                "budgets",
-                "channel_accounts",
-                "contract_budgets",
-                "contract_entries",
-                "contract_group_members",
-                "contract_groups",
-                "contracts",
-                "cost_daily_snapshots",
-                "extension_history",
-                "extension_policies",
-                "resource_alert_configs",
-                "resource_alerts_fired",
-                "resource_usage_logs",
-                "schema_version",
-                "state_changes",
-                "state_snapshots",
-            ].sort());
-
+            expect([...Object.keys(exportDatabase(db)), ...NOT_BACKED_UP].sort())
+                .toEqual([...tables, "schema_version"].sort());
             db.close();
+        });
+
+        // Settings earlier versions lost without saying so.
+        function seedSettings(db: ReturnType<typeof getDatabaseForTesting>): void {
+            insertContract(db, { id: "C1", network: "testnet" });
+            upsertExtensionPolicy(db, {
+                contract_id: "C1", enabled: true, target_ttl_ledgers: 5000, extend_when_below_ledgers: 1000,
+                max_fee_stroops: 777, predictive_cycles: 3,
+            });
+            insertAlertConfig(db, { contract_id: "C1", channel_type: "webhook", channel_target: "https://a", threshold_ledgers: 100 });
+            db.exec(`
+                INSERT INTO alert_config_targets (alert_config_id, channel_type, channel_target) VALUES (1, 'slack', '#ops');
+                INSERT INTO entry_type_policies (contract_id, entry_type, target_ttl_ledgers, extend_when_below_ledgers) VALUES ('C1', 'wasm', 9000, 100);
+                INSERT INTO shared_budget_pools (name, monthly_limit_xlm, billing_cycle, spent_xlm) VALUES ('p', 5, '2026-12', 1);
+                INSERT INTO shared_budget_pool_contracts (pool_id, contract_id) VALUES (1, 'C1');
+                INSERT INTO digest_configs (network, channel_type, channel_target, interval_ms) VALUES ('testnet', 'slack', '#d', 1000);
+                INSERT INTO contract_groups (name, poll_interval_seconds) VALUES ('g', 42);
+            `);
+        }
+
+        it.each(["replace", "merge"] as const)("restores every column of every table (%s)", (mode) => {
+            const source = getDatabaseForTesting();
+            seedSettings(source);
+            const backup = JSON.parse(JSON.stringify(exportDatabase(source)));
+
+            const restored = getDatabaseForTesting();
+            importDatabase(restored, backup, { mode });
+            expect(exportDatabase(restored)).toEqual(backup);
+        });
+
+        it("restores a backup from an older version, with defaults for what it lacks", () => {
+            const source = getDatabaseForTesting();
+            seedSettings(source);
+            const old = JSON.parse(JSON.stringify(exportDatabase(source)));
+            old.schema_version = 10;
+            delete old.alert_config_targets;
+            delete old.extension_policies[0].max_fee_stroops;
+            delete old.extension_policies[0].predictive_cycles;
+
+            const restored = getDatabaseForTesting();
+            importDatabase(restored, old);
+            expect(getExtensionPolicy(restored, "C1")).toMatchObject({
+                target_ttl_ledgers: 5000, max_fee_stroops: null, predictive_cycles: 0,
+            });
         });
 
         it("export output has a schema_version marker", () => {

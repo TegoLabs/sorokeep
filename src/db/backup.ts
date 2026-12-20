@@ -7,17 +7,29 @@ const PAGE_SIZE = 1000;
 /** Tables whose row counts can grow large enough to warrant paged reads. */
 const PAGED_TABLES = new Set(["state_snapshots", "state_changes", "resource_usage_logs"]);
 
+/**
+ * Every table worth restoring, parents before the tables that reference them.
+ * Columns are never listed: a hand-kept list silently dropped fee ceilings and
+ * alert targets when those were added. tests/db/backup.test.ts fails if a table
+ * in the schema is neither here nor in NOT_BACKED_UP.
+ */
 const EXPORT_TABLES = [
     "contracts",
     "channel_accounts",
     "contract_groups",
     "contract_entries",
     "extension_policies",
+    "entry_type_policies",
+    "guard_policy_history",
     "alert_configs",
+    "alert_config_targets",
+    "digest_configs",
     "resource_alert_configs",
     "cost_daily_snapshots",
     "budgets",
     "contract_budgets",
+    "shared_budget_pools",
+    "shared_budget_pool_contracts",
     "resource_usage_logs",
     "contract_group_members",
     "alerts_fired",
@@ -27,237 +39,22 @@ const EXPORT_TABLES = [
     "resource_alerts_fired",
 ] as const;
 
-/** Child tables first, so FK-referenced parent rows are never deleted while children still point at them. */
-const CLEAR_TABLES = [
-    "resource_alerts_fired",
-    "state_changes",
-    "state_snapshots",
-    "extension_history",
-    "alerts_fired",
-    "contract_group_members",
-    "resource_usage_logs",
-    "contract_budgets",
-    "budgets",
-    "cost_daily_snapshots",
-    "resource_alert_configs",
-    "alert_configs",
-    "extension_policies",
-    "contract_entries",
-    "contract_groups",
-    "channel_accounts",
-    "contracts",
-] as const;
+/** Bookkeeping, and readings the daemon collects again by itself. */
+export const NOT_BACKED_UP = ["schema_migrations", "ttl_samples"];
 
-const TABLE_COLUMNS: Record<(typeof EXPORT_TABLES)[number], readonly string[]> = {
-    contracts: [
-        "id",
-        "name",
-        "network",
-        "wasm_hash",
-        "tags",
-        "poll_interval_seconds",
-        "active",
-        "registered_at",
-        "last_checked_ledger",
-        "last_introspected_at",
-    ],
-    channel_accounts: [
-        "id",
-        "public_key",
-        "keypair_source",
-        "label",
-        "network",
-        "funded",
-        "balance_xlm",
-        "balance_checked_at",
-        "created_at",
-    ],
-    contract_groups: [
-        "id",
-        "name",
-        "created_at",
-    ],
-    contract_entries: [
-        "id",
-        "contract_id",
-        "entry_key_xdr",
-        "entry_type",
-        "label",
-        "live_until_ledger",
-        "last_modified_ledger",
-        "discovery_source",
-        "first_seen_at",
-        "last_checked_at",
-        "missing_since_ledger",
-    ],
-    extension_policies: [
-        "id",
-        "contract_id",
-        "enabled",
-        "target_ttl_ledgers",
-        "extend_when_below_ledgers",
-        "keypair_public",
-        "keypair_source",
-        "created_at",
-    ],
-    alert_configs: [
-        "id",
-        "contract_id",
-        "channel_type",
-        "channel_target",
-        "threshold_ledgers",
-        "webhook_secret",
-        "quiet_hours_start",
-        "quiet_hours_end",
-        "quiet_hours_timezone",
-        "enabled",
-        "created_at",
-    ],
-    resource_alert_configs: [
-        "id",
-        "contract_id",
-        "channel_type",
-        "channel_target",
-        "cpu_limit",
-        "mem_limit",
-        "webhook_secret",
-        "created_at",
-    ],
-    cost_daily_snapshots: [
-        "id",
-        "contract_id",
-        "snapshot_date",
-        "total_extensions",
-        "total_cost_xlm",
-        "instance_extensions",
-        "instance_cost_xlm",
-        "wasm_extensions",
-        "wasm_cost_xlm",
-        "persistent_extensions",
-        "persistent_cost_xlm",
-        "temporary_extensions",
-        "temporary_cost_xlm",
-        "created_at",
-    ],
-    budgets: [
-        "id",
-        "contract_id",
-        "billing_cycle",
-        "limit_xlm",
-        "spent_xlm",
-    ],
-    contract_budgets: [
-        "id",
-        "contract_id",
-        "monthly_limit_xlm",
-        "created_at",
-        "updated_at",
-    ],
-    resource_usage_logs: [
-        "id",
-        "contract_id",
-        "cpu_insns",
-        "mem_bytes",
-        "fee_instructions",
-        "fee_read_ledger_entries",
-        "fee_write_ledger_entries",
-        "fee_read_bytes",
-        "fee_write_bytes",
-        "fee_transaction_size",
-        "fee_historical_ledger",
-        "fee_rent_ledger",
-        "fee_refundable",
-        "recorded_at",
-    ],
-    contract_group_members: [
-        "id",
-        "group_id",
-        "contract_id",
-    ],
-    alerts_fired: [
-        "id",
-        "alert_config_id",
-        "contract_entry_id",
-        "fired_at_ledger",
-        "fired_at",
-        "ttl_at_fire",
-        "resolved",
-        "resolved_at",
-        "delivered",
-        "delivered_at",
-        "retry_count",
-        "reason",
-        "last_attempt_at",
-    ],
-    extension_history: [
-        "id",
-        "contract_id",
-        "contract_entry_id",
-        "old_ttl_ledgers",
-        "new_ttl_ledgers",
-        "tx_hash",
-        "cost_xlm",
-        "cpu_insns",
-        "mem_bytes",
-        "is_anomaly",
-        "executed_at_ledger",
-        "executed_at",
-    ],
-    state_snapshots: [
-        "id",
-        "contract_entry_id",
-        "snapshot_ledger",
-        "value_hash",
-        "value_xdr",
-        "created_at",
-    ],
-    state_changes: [
-        "id",
-        "contract_entry_id",
-        "old_snapshot_id",
-        "new_snapshot_id",
-        "diff_type",
-        "diff_json",
-        "detected_at_ledger",
-        "created_at",
-    ],
-    resource_alerts_fired: [
-        "id",
-        "resource_alert_config_id",
-        "resource_type",
-        "usage",
-        "limit",
-        "usage_percent",
-        "fired_at_ledger",
-        "fired_at",
-        "delivered",
-        "delivered_at",
-        "retry_count",
-        "resolved",
-        "resolved_at",
-    ],
-};
+/** Absent from backups written before they were added to the export. */
+const OPTIONAL_TABLES = new Set<string>([
+    "entry_type_policies",
+    "guard_policy_history",
+    "alert_config_targets",
+    "digest_configs",
+    "shared_budget_pools",
+    "shared_budget_pool_contracts",
+]);
 
-export interface DatabaseBackup {
-    schema_version?: number;
-    contracts: Record<string, unknown>[];
-    channel_accounts: Record<string, unknown>[];
-    contract_groups: Record<string, unknown>[];
-    contract_entries: Record<string, unknown>[];
-    extension_policies: Record<string, unknown>[];
-    alert_configs: Record<string, unknown>[];
-    resource_alert_configs: Record<string, unknown>[];
-    cost_daily_snapshots: Record<string, unknown>[];
-    budgets: Record<string, unknown>[];
-    contract_budgets: Record<string, unknown>[];
-    resource_usage_logs: Record<string, unknown>[];
-    contract_group_members: Record<string, unknown>[];
-    alerts_fired: Record<string, unknown>[];
-    extension_history: Record<string, unknown>[];
-    state_snapshots: Record<string, unknown>[];
-    state_changes: Record<string, unknown>[];
-    resource_alerts_fired: Record<string, unknown>[];
-}
+type Row = Record<string, unknown>;
+
+export type DatabaseBackup = { schema_version?: number } & Record<(typeof EXPORT_TABLES)[number], Row[]>;
 
 function getCurrentSchemaVersion(db: Database.Database): number {
     try {
@@ -295,33 +92,30 @@ export function importDatabase(db: Database.Database, backup: DatabaseBackup, op
     if (backup.schema_version === undefined) {
         throw new Error("Invalid database backup: unknown schema version");
     }
-    if (backup.schema_version !== currentVersion) {
-        throw new Error(`Invalid database backup: mismatched schema version. Backup is ${backup.schema_version}, current is ${currentVersion}`);
+    // Migrations only ever add, so an older backup restores with defaults for
+    // whatever it predates. A newer one may hold settings this version would drop.
+    if (backup.schema_version > currentVersion) {
+        throw new Error(`Invalid database backup: schema version ${backup.schema_version} is newer than this version of sorokeep supports (${currentVersion}). Upgrade sorokeep first.`);
     }
 
     const transaction = db.transaction((payload: DatabaseBackup) => {
         if (options?.mode !== "merge") {
-            for (const table of CLEAR_TABLES) {
+            for (const table of [...EXPORT_TABLES].reverse()) {
                 db.prepare(`DELETE FROM ${table}`).run();
             }
         }
 
         for (const table of EXPORT_TABLES) {
-            const rows = payload[table];
-            if (rows.length === 0) {
-                continue;
-            }
-
-            const columns = TABLE_COLUMNS[table];
-            const quotedColumns = columns.map((column) => `"${column}"`).join(", ");
-            const placeholders = columns.map((column) => `@${column}`).join(", ");
+            const known = (db.pragma(`table_info(${table})`) as { name: string }[]).map((column) => column.name);
             const insertCommand = options?.mode === "merge" ? "INSERT OR IGNORE" : "INSERT";
-            const insert = db.prepare(
-                `${insertCommand} INTO ${table} (${quotedColumns}) VALUES (${placeholders})`
-            );
 
-            for (const row of rows) {
-                insert.run(normalizeRow(row, columns));
+            for (const row of payload[table] ?? []) {
+                // Columns the backup lacks are left out, so they take their defaults.
+                const columns = known.filter((column) => Object.hasOwn(row, column));
+                db.prepare(
+                    `${insertCommand} INTO ${table} (${columns.map((column) => `"${column}"`).join(", ")}) ` +
+                    `VALUES (${columns.map((column) => `@${column}`).join(", ")})`,
+                ).run(row);
             }
         }
     });
@@ -354,16 +148,10 @@ function validateBackup(value: unknown): asserts value is DatabaseBackup {
     }
 
     for (const table of EXPORT_TABLES) {
-        if (!Array.isArray((value as Record<string, unknown>)[table])) {
+        const rows = (value as Record<string, unknown>)[table];
+        if (rows === undefined && OPTIONAL_TABLES.has(table)) continue;
+        if (!Array.isArray(rows)) {
             throw new Error(`Invalid database backup: missing table '${table}'`);
         }
     }
-}
-
-function normalizeRow(row: Record<string, unknown>, columns: readonly string[]): Record<string, unknown> {
-    const normalized: Record<string, unknown> = {};
-    for (const column of columns) {
-        normalized[column] = Object.prototype.hasOwnProperty.call(row, column) ? row[column] : null;
-    }
-    return normalized;
 }

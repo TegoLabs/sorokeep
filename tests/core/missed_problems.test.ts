@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type Database from "better-sqlite3";
 import { getDatabaseForTesting } from "../../src/db/database.js";
 import {
@@ -48,6 +48,11 @@ describe("problems that must never pass silently", () => {
         upsertEntry(db, { contract_id: ID, entry_key_xdr: "k", entry_type: "instance", live_until_ledger: liveUntil });
     const checkedHoursAgo = (hours: number) =>
         db.prepare("UPDATE contract_entries SET last_checked_at = datetime('now', ?)").run(`-${hours} hours`);
+
+    let deliverPendingAlerts: typeof import("../../src/alerts/dispatcher.js").deliverPendingAlerts;
+    beforeAll(async () => {
+        ({ deliverPendingAlerts } = await vi.importActual("../../src/alerts/dispatcher.js"));
+    }, 60_000);
 
     beforeEach(() => {
         vi.resetAllMocks();
@@ -131,9 +136,6 @@ describe("problems that must never pass silently", () => {
     });
 
     it("follows an alert delivered after recovery with its recovery notice", async () => {
-        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
-            "../../src/alerts/dispatcher.js",
-        );
         seed(LEDGER + 100);
         await cycle(live(100));
         await cycle(live(9000));
@@ -144,9 +146,6 @@ describe("problems that must never pass silently", () => {
     });
 
     it("does not close a newer incident when an old alert is finally delivered", async () => {
-        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
-            "../../src/alerts/dispatcher.js",
-        );
         seed(LEDGER + 100);
         await cycle(live(100));
         await cycle(live(9000));
@@ -158,9 +157,6 @@ describe("problems that must never pass silently", () => {
     });
 
     it("keeps retrying an undeliverable alert hourly while the problem lasts", async () => {
-        const { deliverPendingAlerts } = await vi.importActual<typeof import("../../src/alerts/dispatcher.js")>(
-            "../../src/alerts/dispatcher.js",
-        );
         seed(LEDGER + 100);
         await cycle(live(100));
 
