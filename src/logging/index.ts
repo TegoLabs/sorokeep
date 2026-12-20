@@ -1,4 +1,4 @@
-import {Logger} from "./types.js";
+import {Logger, LogLevel} from "./types.js";
 import {createLogger, LogFormat} from "./logger.js";
 
 export type AppMode = "cli" | "daemon" | "test";
@@ -12,8 +12,22 @@ export interface AppLoggingConfig {
 
 let globalLogger: Logger | null = null;
 
+const LEVELS: readonly string[] = ["debug", "info", "warn", "error", "fatal"];
+
+function levelFromEnv(): LogLevel | undefined {
+    const level = process.env.LOG_LEVEL?.toLowerCase();
+    return level && LEVELS.includes(level) ? level as LogLevel : undefined;
+}
+
+function defaultLevel(mode: AppMode): LogLevel {
+    if (mode === "test") return "error";
+    if (mode === "daemon") return "info";
+    // Scripts only need to hear about problems.
+    return process.stdout.isTTY ? "debug" : "warn";
+}
+
 function buildLogger(config: AppLoggingConfig): Logger {
-    const level = config.level ?? (config.mode === "test" ? "error" : config.mode === "daemon" ? "info" : "debug");
+    const level = config.level ?? levelFromEnv() ?? defaultLevel(config.mode);
     const format: LogFormat = config.format ?? (config.mode === "cli" ? "pretty" : "json");
     const prettyPrint = format === "pretty";
 
@@ -42,7 +56,7 @@ export function configureLogger(config: AppLoggingConfig): Logger {
 
 export function getLogger(): Logger {
     if (!globalLogger) {
-        globalLogger = createLogger({ level: 'info', prettyPrint: process.stdout.isTTY });
+        globalLogger = createLogger({ level: levelFromEnv() ?? "info", prettyPrint: process.stdout.isTTY });
     }
     return globalLogger;
 }

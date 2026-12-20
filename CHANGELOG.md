@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- Logs go to stderr when there is no terminal, as under Docker or systemd. They went to a file called `stdout` in the current folder, and the daemon stopped if it could not create that file
+- `LOG_LEVEL` works, as the documentation says
+- Error details are no longer mixed into `--json` output
 - `pulumi up` in `devops/pulumi` creates the server. It created nothing
 - Terraform and Pulumi on Ubuntu 24.04: setup stopped at a package that no longer exists, before installing sorokeep
 - With several RPC endpoints configured, an unclear answer to a submitted transaction could lead to a second one, paid for twice. The original is now looked up first

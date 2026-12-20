@@ -50,10 +50,8 @@ function createLoggerInstance(config: LoggerConfig): PinoLogger {
         }
     }
     else {
-        options.transport = {
-            target: "pino/file",
-            options: { destination: "stdout" }
-        }
+        // Not stdout: that carries --json output and the MCP protocol.
+        return pino(options, pino.destination({ dest: 2, sync: true }));
     }
 
     return pino(options);
@@ -62,10 +60,7 @@ function createLoggerInstance(config: LoggerConfig): PinoLogger {
 function formatMetaForLog(meta: unknown[]): string {
     if (!meta || meta.length === 0) return "";
     return meta.map(item => {
-        if (item instanceof Error) {
-            console.log(item.stack) // Prints stack if available
-            return item.stack ?? item.message;
-        }
+        if (item instanceof Error) return item.stack ?? item.message;
         if (typeof item === "string") return item;
         try {
             return util.inspect(item, { depth: 2, colors: false });

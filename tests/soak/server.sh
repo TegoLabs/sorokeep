@@ -24,6 +24,7 @@ git fetch -q --depth 1 https://github.com/TegoLabs/sorokeep.git "$REF"
 git checkout -q FETCH_HEAD
 npm ci --no-audit --no-fund
 npm run build
+chmod -R go-w /opt/sorokeep
 
 id soak >/dev/null 2>&1 || useradd --system --home-dir /var/lib/soak soak
 install -d -o soak -g soak -m 750 /var/lib/soak
@@ -41,5 +42,7 @@ Environment=HOME=/var/lib/soak
 ExecStart=/opt/sorokeep/node_modules/.bin/tsx tests/soak/run.ts --data /var/lib/soak --hours $HOURS
 UNIT
 systemctl daemon-reload
-systemctl start soak
+systemctl restart soak
+sleep 90 # long enough to set up a contract on testnet
+systemctl is-active --quiet soak || { journalctl -u soak -n 30 --no-pager; echo "The test did not start."; exit 1; }
 echo "The test is running. It ends in $HOURS hours."
