@@ -226,8 +226,8 @@ sqlite3 ~/.sorokeep/sorokeep.db "UPDATE contract_entries SET live_until_ledger =
 > "And that's the core Sorokeep workflow: watch a contract, configure alerts, and let the daemon monitor it continuously. Sorokeep also supports auto-extension policies to automatically extend TTLs before they expire, cost tracking to monitor XLM spending, and Slack, Discord, Telegram, and PagerDuty integrations for alerts. Check out the README and docs for the complete feature set."
 
 **Screen Annotation:** Show text overlay with links:
-- "README: github.com/AbdulmalikAlayande/sorokeep"
-- "Docs: github.com/AbdulmalikAlayande/sorokeep/tree/main/docs"
+- "README: github.com/TegoLabs/sorokeep"
+- "Docs: github.com/TegoLabs/sorokeep/tree/main/docs"
 
 **Narration:**
 > "Install Sorokeep today and never lose a contract to expired TTL again."
@@ -327,9 +327,9 @@ sqlite3 ~/.sorokeep/sorokeep.db "UPDATE contract_entries SET live_until_ledger =
 **Suggested description:**
 > Learn how to monitor Soroban smart contract TTLs with Sorokeep in under 5 minutes. This demo covers registering a contract, setting up alerts, and running the monitoring daemon. Perfect for Soroban developers who want to ensure their contracts stay live.
 >
-> 🔗 GitHub: https://github.com/AbdulmalikAlayande/sorokeep  
-> 📚 Docs: https://github.com/AbdulmalikAlayande/sorokeep/tree/main/docs  
-> 🚀 Quick Start: https://github.com/AbdulmalikAlayande/sorokeep#quick-start
+> 🔗 GitHub: https://github.com/TegoLabs/sorokeep  
+> 📚 Docs: https://github.com/TegoLabs/sorokeep/tree/main/docs  
+> 🚀 Quick Start: https://github.com/TegoLabs/sorokeep#quick-start
 >
 > Timestamps:  
 > 0:00 Introduction  

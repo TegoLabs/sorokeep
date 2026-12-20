@@ -64,7 +64,7 @@ Everything sorokeep knows lives in one SQLite file (`~/.sorokeep/sorokeep.db`, s
 - `alert_configs` → `alerts_fired` — configured thresholds, and the delivery queue described above
 - `extension_policies` → `extension_history` → `cost_daily_snapshots` — guard config, every extension transaction, and the daily rollups `sorokeep costs` reads
 - `channel_accounts` — the pool of funded keypairs used to submit extension/restore transactions concurrently without sequence-number collisions (see `core/channels.ts`)
-- `state_snapshots` / `state_changes` — used by the state-change detection path (diffing an entry's value across polls, independent of TTL)
+- `state_snapshots` / `state_changes` — for noticing that an entry's value changed (`core/state_diff.ts`). The daemon does not use this yet
 
 ## Module Dependencies
 
@@ -93,7 +93,7 @@ graph TD
 | Change | Files |
 |---|---|
 | New alert channel | `src/alerts/<channel>.ts` (implements `AlertChannel` from `alerts/types.ts`) plus a `registerAlertChannel(...)` call in `alerts/builtins.ts`. No dispatcher, CLI, or schema changes needed — see [docs/adding-an-alert-channel.md](adding-an-alert-channel.md) for the full walkthrough. |
-| New CLI command | `src/commands/<name>.ts` (thin wrapper), core logic in `src/core/<name>.ts`, wired into `src/index.ts` |
+| New CLI command | `src/commands/<name>.ts` (thin wrapper), core logic in `src/core/<name>.ts`, registered in `src/cli/program.ts` |
 | Change to threshold/extension logic | `src/core/monitor.ts` or `src/core/extension.ts` — read the fault-isolation notes above before touching these |
 | New RPC-derived data | `src/rpc/client.ts` first, then whatever core module consumes it |
 

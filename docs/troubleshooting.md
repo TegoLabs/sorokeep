@@ -329,7 +329,7 @@ sorokeep guard <contract-id> --keypair-env STELLAR_SECRET_KEY --auto-extend
   ```
 
 **If rate limit is hit:**
-- This is a safety feature (issue [#142](https://github.com/AbdulmalikAlayande/sorokeep/issues/142)). Wait for the hourly window to reset, or increase `HOURLY_RATE_LIMIT` in the source if your contract genuinely requires frequent extensions (not recommended — investigate why TTL is dropping so fast)
+- This is a safety feature (issue [#142](https://github.com/TegoLabs/sorokeep/issues/142)). Wait for the hourly window to reset, or increase `HOURLY_RATE_LIMIT` in the source if your contract genuinely requires frequent extensions (not recommended — investigate why TTL is dropping so fast)
 
 **If budget is exhausted:**
 - Increase the monthly budget:
@@ -510,7 +510,7 @@ Then get the current ledger for that network (e.g. `sorokeep status <id>` on a h
 
 If these steps don't resolve your issue:
 
-1. **Check open issues**: [GitHub Issues](https://github.com/AbdulmalikAlayande/sorokeep/issues)
+1. **Check open issues**: [GitHub Issues](https://github.com/TegoLabs/sorokeep/issues)
 2. **Open a new issue** with:
    - Sorokeep version (`sorokeep --version` or git commit if running from source)
    - Network (testnet/mainnet)

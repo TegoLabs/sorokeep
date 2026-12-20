@@ -28,6 +28,7 @@ import { registerFleetCommand } from "../commands/fleet.js";
 import { registerGroupCommand } from "../commands/group.js";
 import { registerCloneConfigCommand } from "../commands/clone-config.js";
 import { setYesOverride } from "../utils/prompt.js";
+import { VERSION } from "../version.js";
 
 /**
  * Convention a `--channel-plugin` package must follow: default-export a
@@ -64,7 +65,7 @@ export function createProgram() {
     .description(
       "Sorokeep — The missing operations layer for deployed Soroban smart contracts",
     )
-    .version("0.1.2")
+    .version(VERSION)
     .option("--extension-jitter-ms <ms>", "Jitter window in ms applied to extension submissions", parseInt)
     .option(
       "--channel-plugin <package>",

@@ -80,6 +80,21 @@ describe("Guard Command --tag flag", () => {
         expect(mockError).toHaveBeenCalledWith(expect.stringContaining("Please specify either a <contractId> or --tag <tag>"));
     });
 
+    it("changes nothing when --dry-run is given with --tag", async () => {
+        process.env.STELLAR_TEST_KEY = VALID_TEST_SECRET;
+        const program = new Command();
+        registerGuardCommand(program);
+
+        await program.parseAsync([
+            "node", "sorokeep", "guard", "--tag", "prod",
+            "--auto-extend", "--keypair-env", "STELLAR_TEST_KEY", "--dry-run",
+        ]);
+
+        expect(mockExit).toHaveBeenCalledWith(1);
+        expect(mockError).toHaveBeenCalledWith(expect.stringContaining("--dry-run"));
+        expect(sharedDb.prepare("SELECT COUNT(*) FROM extension_policies").pluck().get()).toBe(0);
+    });
+
     it("applies --auto-extend policy to all contracts matching --tag", async () => {
         process.env.STELLAR_TEST_KEY = VALID_TEST_SECRET;
 

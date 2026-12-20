@@ -32,7 +32,7 @@ Sorokeep is an open-source project and contributions are welcome. This document 
 
 Read the [README](README.md) to understand what Sorokeep does and how it's structured. The short version: Sorokeep monitors Soroban smart contract TTLs and alerts developers before their contract state expires. It's a TypeScript CLI that reads from the Stellar RPC and stores data in local SQLite.
 
-If you want to work on something, check the [open issues](https://github.com/AbdulmalikAlayande/sorokeep/issues) first. If there's no issue for what you want to do, open one and describe the change before writing code. This prevents wasted effort on changes that don't fit the project direction.
+If you want to work on something, check the [open issues](https://github.com/TegoLabs/sorokeep/issues) first. If there's no issue for what you want to do, open one and describe the change before writing code. This prevents wasted effort on changes that don't fit the project direction.
 
 For how the pieces actually work together at runtime (the daemon cycle, fault isolation, where a new alert channel or command plugs in), read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The [Project Structure](#project-structure) section below covers the directory layout; ARCHITECTURE.md covers the data flow.
 
@@ -50,7 +50,7 @@ You need:
 Clone and install:
 
 ```bash
-git clone https://github.com/AbdulmalikAlayande/sorokeep.git
+git clone https://github.com/TegoLabs/sorokeep.git
 cd sorokeep
 npm install
 ```

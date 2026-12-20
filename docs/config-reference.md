@@ -26,6 +26,7 @@ These are not `config.yaml` fields — they're read directly from the environmen
 
 | Environment Variable | Type | Description | Read By |
 |---|---|---|---|
+| `LOG_LEVEL` | string | `debug`, `info`, `warn`, `error` or `fatal`. Without it the daemon uses `info`, and scripts only see warnings and errors. | logging |
 | `SOROKEEP_MATRIX_ACCESS_TOKEN` | string | Matrix access token for Matrix alert delivery. Takes priority over any config-based token. | `matrix` |
 | `SOROKEEP_MATRIX_HOMESERVER` | string | Matrix homeserver URL. | `matrix` |
 | `SOROKEEP_METRICS_TOKEN` | string | Bearer token required to access the `/metrics` and MCP HTTP endpoints, if set. | `observability/server` |

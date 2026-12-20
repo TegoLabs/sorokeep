@@ -2,7 +2,7 @@
 
 ## Summary
 
-Create a GitHub Projects (v2) board for `AbdulmalikAlayande/sorokeep` that surfaces
+Create a GitHub Projects (v2) board for `TegoLabs/sorokeep` that surfaces
 all `phase-*`-labeled issues in a single grouped view, giving contributors and
 maintainers an at-a-glance picture of progress across 15 phases (~300 issues).
 
@@ -26,7 +26,7 @@ maintainers an at-a-glance picture of progress across 15 phases (~300 issues).
    > Progress tracking across all 15 implementation phases. Issues are
    > auto-added when labeled with `phase-*`.
 6. Click **Create**.
-7. Return to https://github.com/AbdulmalikAlayande/sorokeep, click the **Projects** tab, then **Link a project**, search for `Sorokeep Roadmap`, and link it.
+7. Return to https://github.com/TegoLabs/sorokeep, click the **Projects** tab, then **Link a project**, search for `Sorokeep Roadmap`, and link it.
 
 ---
 
@@ -36,7 +36,7 @@ maintainers an at-a-glance picture of progress across 15 phases (~300 issues).
 
 1. In the new project, click the **⋮** menu (top right) → **Settings**.
 2. Under **Linked repositories**, click **Link a repository**.
-3. Search for and select `AbdulmalikAlayande/sorokeep`.
+3. Search for and select `TegoLabs/sorokeep`.
 
 ### 2b — Create a Phase custom field and configure the default view
 
@@ -71,7 +71,7 @@ with GitHub Actions).
 1. In the project board, click the **⋮** menu (top right) → **Workflows**.
 2. Click **Add workflow** → select **"Auto-add to project"**.
 3. Configure the trigger:
-   - **Repository:** `AbdulmalikAlayande/sorokeep`
+   - **Repository:** `TegoLabs/sorokeep`
    - **Filters:** `is:issue label:phase-1,phase-2,phase-3,phase-4,phase-5,phase-6,phase-7,phase-8,phase-9,phase-10,phase-11,phase-12,phase-13,phase-14,phase-15`
    - **Action:** Add the issue to this project.
 4. Click **Save** and enable the workflow.
@@ -104,7 +104,7 @@ mutation {
 Fetch all phase-labeled issue IDs (paginated to get all results):
 
 ```shell
-gh issue list --repo AbdulmalikAlayande/sorokeep \
+gh issue list --repo TegoLabs/sorokeep \
   --label phase-1,phase-2,phase-3,phase-4,phase-5,phase-6,phase-7,phase-8,phase-9,phase-10,phase-11,phase-12,phase-13,phase-14,phase-15 \
   --state all \
   --json id --jq '.[].id' \

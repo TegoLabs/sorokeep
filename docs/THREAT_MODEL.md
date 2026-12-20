@@ -7,7 +7,7 @@ This document outlines the threat model for Sorokeep. It defines the assets we p
 The primary assets Sorokeep handles and protects include:
 
 - **Secret Keys**: Used for signing transactions (`ExtendFootprintTTLOp`, `RestoreFootprintOp`). Keys may be raw, environment variables, or fetched from AWS Secrets Manager / HashiCorp Vault. These are the most critical assets.
-- **Alert Configurations**: Webhook URLs, Slack tokens, and threshold settings stored in the SQLite database (`alert_configs`).
+- **Alert Configurations**: Webhook URLs and secrets, Slack webhook URLs, and threshold settings stored in the SQLite database (`alert_configs`).
 - **Cost Data and Extension History**: Records of extension transactions, their costs, and daily snapshots (`extension_history`, `cost_daily_snapshots`).
 
 ## Trust Boundaries & Security Invariants
@@ -29,7 +29,7 @@ Sorokeep interacts with several external systems and interfaces. The following a
 
 - **Webhook Receivers & Alert Channels**: External services receiving alerts via the dispatcher (`alerts/dispatcher.ts`).
   - *Threat*: Webhook receivers might be slow, fail, or be malicious.
-  - *Invariant*: Webhook signature verification (`alerts/webhook.ts`) must prevent HMAC bypass, timing attacks, and replay vulnerabilities.
+  - *Invariant*: Webhook signature verification (`alerts/webhook.ts`) must prevent HMAC bypass and timing attacks. It does not stop a captured request from being sent again: receivers that care should reject a repeated or old `timestamp`, which is part of the signed body.
 
 ## Explicit Non-Goals
 

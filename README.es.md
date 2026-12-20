@@ -45,7 +45,7 @@ Sorokeep es la capa de operaciones unificada que maneja todo esto.
 
 ## Seguridad y SBOM
 
-Sorokeep genera una Lista de Materiales de Software (SBOM) en formato CycloneDX para cada release. Puedes encontrar el archivo `bom.json` adjunto como recurso de la release en la [página de Releases de GitHub](https://github.com/AbdulmalikAlayande/sorokeep/releases).
+Sorokeep genera una Lista de Materiales de Software (SBOM) en formato CycloneDX para cada release. Puedes encontrar el archivo `bom.json` adjunto como recurso de la release en la [página de Releases de GitHub](https://github.com/TegoLabs/sorokeep/releases).
 
 ## Características
 
@@ -68,7 +68,7 @@ Sorokeep genera una Lista de Materiales de Software (SBOM) en formato CycloneDX 
 
 ```bash
 # Desde el código fuente
-git clone https://github.com/AbdulmalikAlayande/sorokeep.git
+git clone https://github.com/TegoLabs/sorokeep.git
 cd sorokeep
 npm install
 npm run build
@@ -86,11 +86,6 @@ cp man/sorokeep.1 ~/.local/share/man/man1/
 mandb 2>/dev/null || true
 man sorokeep
 ```
-
-<!--
-# npm (próximamente)
-npm install -g sorokeep
--->
 
 ## Inicio Rápido
 
@@ -220,7 +215,7 @@ sorokeep alerts add [options]
 | `--contract <id>` | ID del contrato para la alerta (requerido) |
 | `--type <type>` | `webhook` o `slack` (requerido) |
 | `--url <url>` | URL POST del webhook (requerido para webhook) |
-| `--channel <channel>` | Nombre o ID del canal de Slack (requerido para slack) |
+| `--channel <channel>` | URL del Incoming Webhook de Slack (requerido para slack) |
 | `--threshold <ledgers>` | Disparar cuando el TTL restante caiga por debajo de esto (requerido) |
 | `--secret <secret>` | Secreto de firma HMAC para webhooks (generado automáticamente si se omite) |
 
@@ -411,7 +406,7 @@ Sorokeep entrega alertas a través de múltiples canales: **webhooks**, **Slack*
 | --------------------- | ------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------- | ----------------------------- |
 | **Webhook**         | HMAC-SHA256 (`X-Sorokeep-Signature`) / Secreto                            | Ilimitado (según el destino)                | JSON genérico                       | Baja                          |
 | **Webhook v2**      | HMAC-SHA256 (`X-Sorokeep-Signature`) / Secreto, headers personalizados     | Ilimitado (según el destino)                | JSON genérico                       | Baja                          |
-| **Slack**           | Token OAuth de Bot (`xoxb-...`) / URL de Webhook                          | 1 solicitud/seg                             | JSON Slack Block Kit                | Baja                          |
+| **Slack**           | URL de Incoming Webhook                          | 1 solicitud/seg                             | JSON Slack Block Kit                | Baja                          |
 | **PagerDuty**       | Clave de Enrutamiento Events API v2                                       | 120 solicitudes/min                         | JSON PagerDuty Event v2             | Baja                          |
 | **Opsgenie**        | Clave de API                                                              | Según el plan                               | JSON Opsgenie Alert API             | Baja                          |
 | **Discord**         | URL de Webhook                                                            | 30 solicitudes/min por webhook              | JSON Discord Embed                  | Baja                          |
@@ -490,25 +485,19 @@ El secreto de firma se genera automáticamente cuando creas una alerta de webhoo
 
 ### Entrega por Slack
 
-Las alertas de Slack se envían a través de la [API Web de Slack](https://api.slack.com/methods/chat.postMessage) usando Block Kit para formato enriquecido. Los mensajes incluyen iconos de severidad, detalles del contrato, TTL restante y sugerencias de acción.
+Las alertas de Slack se envían a un [Incoming Webhook de Slack](https://api.slack.com/messaging/webhooks) usando Block Kit para formato enriquecido. Los mensajes incluyen iconos de severidad, detalles del contrato, TTL restante y sugerencias de acción.
 
 **Configuración:**
 
-1. Crea una aplicación de Slack con alcance `chat:write` en [api.slack.com/apps](https://api.slack.com/apps)
-2. Instala la aplicación en tu espacio de trabajo y copia el Bot User OAuth Token (`xoxb-...`)
-3. Proporciona el token mediante una variable de entorno:
+1. Crea una aplicación de Slack en [api.slack.com/apps](https://api.slack.com/apps), activa **Incoming Webhooks** y añade un webhook para el canal que quieras
+2. Usa su URL como destino:
 
 ```bash
-export SOROKEEP_SLACK_TOKEN=xoxb-your-bot-token
+sorokeep alerts add --contract <id> --type slack \
+  --channel "https://hooks.slack.com/services/..." --threshold 10000
 ```
 
-Alternativamente, guarda el token en tu archivo de configuración en `~/.sorokeep/config.yaml`:
-
-```yaml
-slackToken: "xoxb-your-bot-token"
-```
-
-La variable de entorno tiene prioridad sobre el archivo de configuración.
+Cualquiera que tenga esa URL puede publicar en el canal, así que trátala como un secreto.
 
 ### Política de Reintentos
 
@@ -589,11 +578,10 @@ Sorokeep almacena la configuración del usuario en `~/.sorokeep/config.yaml`:
 ```yaml
 network: testnet
 pollingIntervalSeconds: 300
-slackToken: "xoxb-..."        # Opcional — también puedes usar la variable de entorno SOROKEEP_SLACK_TOKEN
 rpcUrl: "https://..."         # Opcional — anula el valor por defecto de la red
 ```
 
-El archivo de configuración se crea con permisos `0600` (lectura/escritura solo para el propietario) para proteger valores sensibles como el token de Slack.
+El archivo de configuración se crea con permisos `0600` (lectura/escritura solo para el propietario) para proteger valores sensibles como el token del bot de Telegram.
 
 ## Estructura del Proyecto
 
@@ -629,7 +617,7 @@ sorokeep/
 │   │   └── repositories.ts      # Todas las funciones de consulta
 │   ├── logging/                 # Registro estructurado (pino)
 │   └── utils/                   # Cargador de configuración, formateo de TTL
-├── tests/                       # Espejo de la estructura src/ — 891 pruebas en 66 archivos
+├── tests/                       # Espejo de la estructura src/
 ├── .github/workflows/           # CI (pruebas + comprobación de tipos) y publicación
 ├── package.json
 ├── tsconfig.json
@@ -674,7 +662,7 @@ npx vitest run tests/core/monitor.test.ts
 npx vitest
 ```
 
-**891 pruebas** distribuidas en **66 archivos de prueba** cubriendo:
+Las pruebas cubren:
 
 - **Formateo** — Conversión de TTL, clasificación de estado, tiempo legible por humanos
 - **Base de datos** — CRUD, cascadas, inserciones/actualizaciones (upserts), deduplicación, colas de entrega de alertas
@@ -776,7 +764,7 @@ Ejecuta `sorokeep guard <contract-id> --keypair S... --dry-run` para simular la 
 
 ## Hoja de Ruta
 
-Sigue el progreso general en el [tablero de la Hoja de Ruta de Sorokeep](https://github.com/AbdulmalikAlayande/sorokeep/projects) — los problemas están agrupados por fase (`phase-1` a `phase-15`) con estados Todo/En progreso/Hecho.
+Sigue el progreso general en el [tablero de la Hoja de Ruta de Sorokeep](https://github.com/TegoLabs/sorokeep/projects) — los problemas están agrupados por fase (`phase-1` a `phase-15`) con estados Todo/En progreso/Hecho.
 
 > **Nota:** El tablero se configura a través de una propuesta en [`docs/roadmap-board-proposal.md`](docs/roadmap-board-proposal.md).
 > Si eres un mantenedor, sigue ese documento para crear y vincular el tablero.
@@ -792,7 +780,7 @@ Sigue el progreso general en el [tablero de la Hoja de Ruta de Sorokeep](https:/
 **¿Problemas con el demonio?** Consulta [docs/troubleshooting.md](docs/troubleshooting.md) (en inglés) para una guía completa que cubre los modos de fallo más comunes (ciclos colgados, alertas que no se disparan, auto-extensión bloqueada, errores de RPC) con comandos de diagnóstico y pasos de resolución.
 
 Si tienes dudas o problemas:
-- Consulta las [issues abiertas](https://github.com/AbdulmalikAlayande/sorokeep/issues)
+- Consulta las [issues abiertas](https://github.com/TegoLabs/sorokeep/issues)
 - Contacta por X: [@The_good_man02](https://twitter.com/The_good_man02)
 
 Para problemas de seguridad (filtración de claves, transacciones no intencionadas), consulta [SECURITY.md](SECURITY.md) en lugar de abrir un issue público.

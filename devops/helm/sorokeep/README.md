@@ -1,6 +1,6 @@
 # sorokeep Helm chart
 
-Deploys exactly one instance of the [sorokeep](https://github.com/AbdulmalikAlayande/sorokeep)
+Deploys exactly one instance of the [sorokeep](https://github.com/TegoLabs/sorokeep)
 Soroban contract TTL monitoring daemon to Kubernetes.
 
 **Read "Exactly one instance" before installing this anywhere that matters.**
