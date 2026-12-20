@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- `guard --tag ... --dry-run` is refused. It switched auto-extension on for every contract with the tag
+- `sorokeep --version` and the MCP server report the real version. They said 0.1.2
+- The command reference lists every command, and is generated from the program with `npm run docs:cli`
 - Logs go to stderr when there is no terminal, as under Docker or systemd. They went to a file called `stdout` in the current folder, and the daemon stopped if it could not create that file
 - `LOG_LEVEL` works, as the documentation says
 - Error details are no longer mixed into `--json` output

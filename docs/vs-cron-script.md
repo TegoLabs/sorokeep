@@ -12,7 +12,7 @@ The most common alternative to Sorokeep isn't a competing product — it's a hom
 | **Multi-Channel Accounts** | Manual sequence number management, single bottleneck | Built-in channel account management for concurrent submissions |
 | **Audit Trail** | None unless you build it | Complete history: all extensions, alerts fired, delivery status, resolution tracking |
 | **Setup Time** | 2-4 hours (script, cron, alerting, monitoring) | 5-10 minutes (`sorokeep watch`, `sorokeep alerts add`, `sorokeep daemon`) |
-| **Maintenance Burden** | High — you own the code, bugs, and edge cases | Low — battle-tested with 891 tests, handles edge cases automatically |
+| **Maintenance Burden** | High — you own the code, bugs, and edge cases | Low — handles edge cases automatically |
 | **Threshold Escalation** | Manual — requires custom logic for multiple thresholds | Automatic — supports multiple thresholds per contract with severity levels |
 | **Transaction Simulation** | Optional — you must implement it yourself | Mandatory — simulates before every extend/restore to prevent failed submissions |
 | **State Recovery** | Manual — you must detect and trigger restores | Automatic — detects archived entries and can restore via `sorokeep restore` |
@@ -61,7 +61,7 @@ A cron script looks simple at first, but the real complexity emerges over time:
 - **State drift** — How do you know your script's view of TTLs matches the network?
 - **Debugging** — When something breaks at 3 AM, do you have logs to understand what happened?
 
-Sorokeep has already solved these problems. The 891 tests cover edge cases you might not even know exist.
+Sorokeep handles these cases, and its tests cover them.
 
 ## Cost Comparison
 

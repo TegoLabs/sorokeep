@@ -6,7 +6,7 @@ Sorokeep resolves Stellar secret keys, submits signed transactions (`ExtendFootp
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Report privately via [GitHub Security Advisories](https://github.com/AbdulmalikAlayande/sorokeep/security/advisories/new) for this repository. This is the preferred channel — it lets us discuss, patch, and coordinate a disclosure timeline before the issue is public.
+Report privately via [GitHub Security Advisories](https://github.com/TegoLabs/sorokeep/security/advisories/new) for this repository. This is the preferred channel — it lets us discuss, patch, and coordinate a disclosure timeline before the issue is public.
 
 Include:
 

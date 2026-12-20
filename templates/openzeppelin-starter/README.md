@@ -8,7 +8,7 @@ Sorokeep helps you monitor your deployed contract and automatically bump its TTL
 
 - [Rust](https://www.rust-lang.org/tools/install)
 - [Soroban CLI](https://soroban.stellar.org/docs/getting-started/setup)
-- [Sorokeep](https://github.com/AbdulmalikAlayande/sorokeep) (installed globally, e.g. `npm link` after building from source — see the main README)
+- [Sorokeep](https://github.com/TegoLabs/sorokeep) (installed globally, e.g. `npm link` after building from source — see the main README)
 
 ## 2. Build the Contract
 
@@ -82,4 +82,4 @@ sorokeep daemon --network testnet
 
 ## 6. GitHub Actions (CI)
 
-This template includes a `.github/workflows/sorokeep-check.yml` workflow using sorokeep's official [`sorokeep check` GitHub Action](https://github.com/AbdulmalikAlayande/sorokeep/blob/main/action.yml) to fail CI if your contract's TTL drops below a threshold before a deploy. Update the `contract-id` input with your deployed Contract ID.
+This template includes a `.github/workflows/sorokeep-check.yml` workflow using sorokeep's official [`sorokeep check` GitHub Action](https://github.com/TegoLabs/sorokeep/blob/main/action.yml) to fail CI if your contract's TTL drops below a threshold before a deploy. Update the `contract-id` input with your deployed Contract ID.

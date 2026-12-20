@@ -59,7 +59,7 @@ Sorokeep 就是处理所有这些事务的统一操作层。
 
 ```bash
 # 从源码安装
-git clone https://github.com/AbdulmalikAlayande/sorokeep.git
+git clone https://github.com/TegoLabs/sorokeep.git
 cd sorokeep
 npm install
 npm run build
@@ -71,11 +71,6 @@ npx tsx src/index.ts --help
 npm link
 sorokeep --help
 ```
-
-<!--
-# npm（即将推出）
-npm install -g sorokeep
--->
 
 ## 快速开始
 
@@ -193,7 +188,7 @@ sorokeep alerts add [options]
 | `--contract <id>` | 要告警的合约 ID（必填） |
 | `--type <type>` | `webhook` 或 `slack`（必填） |
 | `--url <url>` | Webhook POST URL（webhook 类型必填） |
-| `--channel <channel>` | Slack 频道名称或 ID（slack 类型必填） |
+| `--channel <channel>` | Slack Incoming Webhook 的 URL（slack 类型必填） |
 | `--threshold <ledgers>` | 当剩余 TTL 低于此值时触发（必填） |
 | `--secret <secret>` | Webhook 的 HMAC 签名密钥（如省略则自动生成） |
 
@@ -430,25 +425,19 @@ function verifySignature(payload, signature, secret) {
 
 ### Slack 投递
 
-Slack 告警通过 [Slack Web API](https://api.slack.com/methods/chat.postMessage) 发送，使用 Block Kit 进行富文本格式化。消息包含严重程度图标、合约详情、剩余 TTL 和可操作的提示。
+Slack 告警通过 Slack [Incoming Webhook](https://api.slack.com/messaging/webhooks) 发送，使用 Block Kit 进行富文本格式化。消息包含严重程度图标、合约详情、剩余 TTL 和可操作的提示。
 
 **设置步骤：**
 
-1. 在 [api.slack.com/apps](https://api.slack.com/apps) 创建一个具有 `chat:write` 权限范围的 Slack 应用
-2. 将应用安装到你的工作区，并复制 Bot User OAuth Token（`xoxb-...`）
-3. 通过环境变量提供 token：
+1. 在 [api.slack.com/apps](https://api.slack.com/apps) 创建一个 Slack 应用，启用 **Incoming Webhooks**，并为目标频道添加一个 webhook
+2. 将其 URL 用作目标：
 
 ```bash
-export SOROKEEP_SLACK_TOKEN=xoxb-your-bot-token
+sorokeep alerts add --contract <id> --type slack \
+  --channel "https://hooks.slack.com/services/..." --threshold 10000
 ```
 
-或者，将 token 存储在配置文件 `~/.sorokeep/config.yaml` 中：
-
-```yaml
-slackToken: "xoxb-your-bot-token"
-```
-
-环境变量优先于配置文件。
+任何拥有该 URL 的人都可以向频道发送消息，请将其视为机密。
 
 ### 重试策略
 
@@ -533,11 +522,10 @@ Sorokeep 将用户配置存储在 `~/.sorokeep/config.yaml`：
 ```yaml
 network: testnet
 pollingIntervalSeconds: 300
-slackToken: "xoxb-..."        # 可选——也可以使用 SOROKEEP_SLACK_TOKEN 环境变量
 rpcUrl: "https://..."         # 可选——覆盖网络默认值
 ```
 
-配置文件以 `0600` 权限（仅所有者可读写）创建，以保护 Slack token 等敏感值。
+配置文件以 `0600` 权限（仅所有者可读写）创建，以保护 Telegram 机器人 token 等敏感值。
 
 ## 项目结构
 
@@ -562,7 +550,7 @@ sorokeep/
 │   │   ├── types.ts             # AlertEvent、AlertSeverity、buildAlertEvent
 │   │   ├── dispatcher.ts        # 路由、重试逻辑、投递编排
 │   │   ├── webhook.ts           # 带 HMAC-SHA256 签名的 HTTP POST
-│   │   └── slack.ts             # Slack Web API + Block Kit 格式化
+│   │   └── slack.ts             # Slack Incoming Webhook + Block Kit 格式化
 │   ├── daemon/                  # 守护进程生命周期
 │   │   └── loop.ts              # 启动/停止、重入保护、周期编排
 │   ├── rpc/                     # Stellar RPC 客户端封装
@@ -573,7 +561,7 @@ sorokeep/
 │   │   └── repositories.ts      # 所有查询函数
 │   ├── logging/                 # 结构化日志 (pino)
 │   └── utils/                   # 配置加载器、TTL 格式化
-├── tests/                       # 镜像 src/ 结构——66 个文件中包含 891 个测试
+├── tests/                       # 镜像 src/ 结构
 ├── .github/workflows/           # CI（测试 + 类型检查）和发布
 ├── package.json
 ├── tsconfig.json
@@ -618,7 +606,7 @@ npx vitest run tests/core/monitor.test.ts
 npx vitest
 ```
 
-**891 个测试**分布在 **66 个测试文件**中，覆盖：
+测试覆盖：
 
 - **格式化** — TTL 转换、状态分类、人类可读时间
 - **数据库** — CRUD、级联、upsert、去重、告警投递队列

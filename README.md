@@ -51,7 +51,7 @@ Sorokeep is the unified operations layer that handles all of this.
 
 ## Security & SBOM
 
-Sorokeep generates a CycloneDX Software Bill of Materials (SBOM) for every release. You can find the `bom.json` file attached as a release asset on the [GitHub Releases page](https://github.com/AbdulmalikAlayande/sorokeep/releases).
+Sorokeep generates a CycloneDX Software Bill of Materials (SBOM) for every release. You can find the `bom.json` file attached as a release asset on the [GitHub Releases page](https://github.com/TegoLabs/sorokeep/releases).
 
 ## Features
 
@@ -74,7 +74,7 @@ Sorokeep generates a CycloneDX Software Bill of Materials (SBOM) for every relea
 
 ```bash
 # From source
-git clone https://github.com/AbdulmalikAlayande/sorokeep.git
+git clone https://github.com/TegoLabs/sorokeep.git
 cd sorokeep
 npm install
 npm run build
@@ -93,19 +93,11 @@ mandb 2>/dev/null || true
 man sorokeep
 ```
 
-<!--
-# npm (coming soon)
-npm install -g sorokeep
--->
-
 ## Quick Start
 
 > **Migrating from custom scripts or cron jobs?** See the [Migration Guide](docs/migrating-from-cli-scripts.md) to map your existing `soroban-cli` / `stellar contract extend-ttl` scripts to Sorokeep.
 
-> **See it in action:** `scripts/demo.sh` runs the full Quick Start flow automatically. Record it with [asciinema](https://asciinema.org/) (`asciinema rec -c "bash scripts/demo.sh"`) and convert to an embeddable SVG with [svg-term-cli](https://github.com/marionebl/svg-term-cli) (`svg-term --in demo.cast --out docs/demo.svg --window`).
->
-> Once a recording is captured, the SVG can be embedded here with:
-> `![Sorokeep demo](docs/demo.svg)`
+> **See it in action:** `scripts/demo.sh` runs the full Quick Start flow automatically.
 
 ```bash
 # 1. Register a contract for monitoring
@@ -132,6 +124,8 @@ The daemon will check TTLs every 5 minutes, fire alerts when thresholds are cros
 For using Sorokeep with a Soroban naming service so alerts and `status` output show friendly contract names, see [Naming Services](docs/naming-services.md).
 
 ## Commands
+
+These are the main commands. The [command reference](docs/CLI.md) lists all of them with every option.
 
 ### Global Options
 
@@ -208,12 +202,14 @@ sorokeep daemon [options]
 | `--network <network>` | Network to monitor                             | `testnet`        |
 | `--interval <ms>`     | Polling interval in milliseconds (min: 10,000) | `300000` (5 min) |
 | `-r, --rpc-url <url>` | Custom RPC endpoint                            | Network default  |
+| `--metrics-port <port>` | Serve Prometheus metrics on this port        | Off              |
+| `--log-format <format>` | `pretty` or `json`                           | `pretty`         |
 
 Each cycle performs three phases:
 
 1. **Monitor** — Fetches fresh TTLs for all contracts, detects threshold crossings, resolves recovered alerts
-2. **Deliver** — Dispatches pending alerts to configured webhook and Slack channels
-3. **Auto-Extend** — Extends TTLs for contracts with active guard policies
+2. **Auto-Extend** — Extends TTLs for contracts with active guard policies
+3. **Deliver** — Sends pending alerts to their channels
 
 To run it in Docker, copy `.env.example` to `.env`, choose the network, and run `docker compose up -d --build`. See [observability](docs/observability.md#5-docker-compose) for Prometheus and Grafana, and [AWS](devops/terraform/README.md), [Fly.io](docs/deploy-flyio.md) or [Render](docs/deploy-render.md) for hosting.
 
@@ -223,7 +219,7 @@ The daemon handles graceful shutdown on `SIGINT`/`SIGTERM` and includes a re-ent
 
 ### `sorokeep alerts`
 
-Manage alert configurations. Supports five subcommands.
+Manage alert configurations. The most used subcommands are below; `sorokeep alerts --help` lists them all.
 
 #### `alerts add` — Create a new alert
 
@@ -233,11 +229,14 @@ sorokeep alerts add [options]
 
 | Option                  | Description                                                  |
 | ----------------------- | ------------------------------------------------------------ |
-| `--contract <id>`       | Contract ID to alert on (required)                           |
-| `--type <type>`         | `webhook` or `slack` (required)                              |
-| `--url <url>`           | Webhook POST URL (required for webhook)                      |
-| `--channel <channel>`   | Slack incoming webhook URL (required for slack)              |
-| `--threshold <ledgers>` | Fire when remaining TTL drops below this (required)          |
+| `--contract <id>`       | Contract ID to alert on                                      |
+| `--tag <tag>`           | Alert on every contract with this tag instead                |
+| `--type <type>`         | `webhook`, `slack`, `discord`, `telegram`, `pagerduty`, or another type that `sorokeep alerts channels` lists |
+| `--url <url>`           | Webhook URL (webhook and discord)                            |
+| `--channel <channel>`   | Slack incoming webhook URL, or Telegram chat ID              |
+| `--routing-key <key>`   | PagerDuty integration key                                    |
+| `--target <type:target>` | Another destination for the same alert (repeatable)         |
+| `--threshold <ledgers>` | Fire when remaining TTL drops below this                     |
 | `--secret <secret>`     | HMAC signing secret for webhooks (auto-generated if omitted) |
 
 For webhook alerts, an HMAC signing secret is auto-generated (32-byte hex) if you don't provide one. The secret is displayed once at creation time — save it to verify webhook signatures on your server. See [Webhook Signing](#webhook-signing) for details.
@@ -379,15 +378,14 @@ sorokeep restore <contract-id> --keypair-env STELLAR_SECRET_KEY --all
 
 ---
 
-### `sorokeep resources`
-
-View resource usage logs (CPU instructions, memory bytes, fee structures) for a contract to track execution efficiency over time.
-
----
-
 ### `sorokeep budget`
 
 Set and monitor a monthly XLM extension budget for a contract. Prevents runaway costs if a contract requires frequent extensions.
+
+```bash
+sorokeep budget set --contract <contract-id> --limit 50
+sorokeep budget status <contract-id>
+```
 
 ---
 
@@ -568,12 +566,14 @@ const isValid = verifyWebhookSignature(payload, signature, secret);
 For non-Node receivers or without the `sorokeep` dependency, you can verify manually:
 
 ```javascript
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 function verifySignature(payload, signature, secret) {
 	const expected =
 		"sha256=" + createHmac("sha256", secret).update(payload).digest("hex");
-	return signature === expected;
+	const a = Buffer.from(signature);
+	const b = Buffer.from(expected);
+	return a.length === b.length && timingSafeEqual(a, b);
 }
 ```
 
@@ -643,9 +643,9 @@ Every polling interval (default: 5 minutes), the daemon runs three phases:
 
 1. **Monitor** — For each registered contract, fetches fresh TTLs from the RPC, updates the database, checks each entry against every configured alert threshold. Fires `threshold_crossed` when TTL drops below a threshold; fires `alert_resolved` when TTL recovers.
 
-2. **Deliver** — Processes all undelivered alerts from the database queue. Routes each to its configured channel (Webhook, Slack, Discord, Telegram, PagerDuty), marks successful deliveries, increments retry counters on failures, and abandons gracefully after 5 retries.
+2. **Auto-Extend** — For contracts with an active guard policy, checks which entries have TTL below the policy threshold and simulates an `ExtendFootprintTTLOp` transaction via the Stellar RPC. If successful, it submits the transaction, records the exact XLM cost, and updates the contract's monthly budget usage to prevent runaway spend.
 
-3. **Auto-Extend** — For contracts with an active guard policy, checks which entries have TTL below the policy threshold and simulates an `ExtendFootprintTTLOp` transaction via the Stellar RPC. If successful, it submits the transaction, records the exact XLM cost, and updates the contract's monthly budget usage to prevent runaway spend.
+3. **Deliver** — Processes all undelivered alerts from the database queue. Routes each to its configured channel (webhook, Slack, PagerDuty and so on), marks successful deliveries, increments retry counters on failures, and abandons gracefully after 5 retries.
 
 For the full data-flow (exact call order, fault isolation between phases, where a new contribution typically lands), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -701,7 +701,7 @@ sorokeep/
 │   │   ├── types.ts             # AlertEvent, AlertSeverity, buildAlertEvent
 │   │   ├── dispatcher.ts        # Routing, retry logic, delivery orchestration
 │   │   ├── webhook.ts           # HTTP POST with HMAC-SHA256 signing
-│   │   └── slack.ts             # Slack Web API + Block Kit formatting
+│   │   └── slack.ts             # Slack incoming webhook + Block Kit formatting
 │   ├── daemon/                  # Daemon lifecycle
 │   │   └── loop.ts              # Start/stop, re-entrance guard, cycle orchestration
 │   ├── rpc/                     # Stellar RPC client wrapper
@@ -712,7 +712,7 @@ sorokeep/
 │   │   └── repositories.ts      # All query functions
 │   ├── logging/                 # Structured logging (pino)
 │   └── utils/                   # Config loader, TTL formatting
-├── tests/                       # Mirrors src/ structure — 891 tests across 66 files
+├── tests/                       # Mirrors src/ structure
 ├── .github/workflows/           # CI (test + type-check) and publish
 ├── package.json
 ├── tsconfig.json
@@ -736,7 +736,7 @@ sorokeep/
 | Package                                                                              | Purpose                                          |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------ |
 | [TypeScript](https://www.typescriptlang.org/)                                        | Application language (ESM)                       |
-| [@stellar/stellar-sdk](https://github.com/nicktomlin/js-stellar-sdk)                 | Stellar and Soroban RPC interactions             |
+| [@stellar/stellar-sdk](https://github.com/stellar/js-stellar-sdk)                 | Stellar and Soroban RPC interactions             |
 | [better-sqlite3](https://github.com/WiseLibs/better-sqlite3)                         | Local database (synchronous, zero external deps) |
 | [Commander.js](https://github.com/tj/commander.js)                                   | CLI framework                                    |
 | [pino](https://github.com/pinojs/pino)                                               | Structured JSON logging                          |
@@ -757,7 +757,7 @@ npx vitest run tests/core/monitor.test.ts
 npx vitest
 ```
 
-**891 tests** across **66 test files** covering:
+The tests cover:
 
 - **Formatting** — TTL conversion, status classification, human-readable time
 - **Database** — CRUD, cascades, upserts, deduplication, alert delivery queues
@@ -773,7 +773,7 @@ npx vitest
 - **Daemon** — Start/stop, re-entrance guard, cycle error isolation
 - **MCP Server** — Test coverage for all exposed MCP tools
 
-All tests use in-memory SQLite databases and mocked RPC responses — no network calls, no filesystem side effects. TDD is practiced throughout.
+`npm test` uses temporary databases and mocked RPC responses, so it needs no network. `npm run test:e2e:network` runs a contract's whole life on a private Stellar network in Docker. CI also installs the Docker Compose and cloud server setups for real.
 
 ## Security & Provenance
 
@@ -827,7 +827,7 @@ An alert may be deferred when its configured quiet-hours window is active; it re
 
 ### Which alert channels are available?
 
-The built-in registry currently includes Webhook, Webhook v2, Slack, PagerDuty, Google Chat, Discord, Telegram, Opsgenie, Microsoft Teams, Matrix, and email. Run `sorokeep alerts channels` to see the registered channels in the current installation, including channels supplied by plugins.
+The built-in registry currently includes Webhook, Webhook v2, Slack, PagerDuty, Google Chat, Discord, Telegram, Opsgenie, Microsoft Teams, Matrix, email, and AWS SNS. Run `sorokeep alerts channels` to see the registered channels in the current installation, including channels supplied by plugins.
 
 ### What happens when a contract entry has already expired?
 
@@ -859,23 +859,20 @@ Run `sorokeep guard <contract-id> --keypair S... --dry-run` to simulate the exte
 
 ## Roadmap
 
-Track overall progress on the [Sorokeep Roadmap board](https://github.com/AbdulmalikAlayande/sorokeep/projects) — issues are grouped by phase (`phase-1` through `phase-15`) with Todo/In Progress/Done status.
+Track overall progress on the [Sorokeep Roadmap board](https://github.com/TegoLabs/sorokeep/projects) — issues are grouped by phase (`phase-1` through `phase-15`) with Todo/In Progress/Done status.
 
 > **Note:** The board is configured via a proposal at [`docs/roadmap-board-proposal.md`](docs/roadmap-board-proposal.md).
 > If you're a maintainer, follow that doc to create and link the board.
 
-- Plugin interface for alert channels — so a new channel (Matrix, MS Teams, email) doesn't require touching core dispatch code or the DB schema
-- Prometheus `/metrics` endpoint for teams with existing observability stacks — see [Observability Setup Guide](docs/observability.md); an [example Grafana dashboard](devops/grafana/sorokeep-dashboard.json) is included
-- Reusable GitHub Action wrapping `sorokeep check` for CI-integrated TTL checks
 - Web dashboard for visual TTL monitoring
-- Multi-contract batch operations
+- Finding the storage entries a contract uses, so that they don't have to be named with `--storage-keys`
 
 ## Getting Help
 
 **Troubleshooting daemon issues?** See [docs/troubleshooting.md](docs/troubleshooting.md) for a complete runbook covering common failure modes (hung cycles, alerts not firing, auto-extension blocked, RPC errors) with diagnostic commands and resolution steps.
 
 If you're stuck or have questions:
-- Check [open issues](https://github.com/AbdulmalikAlayande/sorokeep/issues)
+- Check [open issues](https://github.com/TegoLabs/sorokeep/issues)
 - Reach out on X: [@The_good_man02](https://twitter.com/The_good_man02)
 
 For security issues (key leakage, unintended transactions), see [SECURITY.md](SECURITY.md) instead of opening a public issue.

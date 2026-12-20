@@ -13,6 +13,7 @@ import { applyMcpPermissions, READ_ONLY_ANNOTATIONS } from "./permissions.js";
 import { wrapToolHandlers } from "./wrapTools.js";
 import { getMcpMode, type SorokeepConfig } from "../utils/config.js";
 import { getLogger } from "../logging/index.js";
+import { VERSION } from "../version.js";
 
 const logger = getLogger().child({ component: "MCPServer" });
 
@@ -107,7 +108,7 @@ export function createMcpServer(getDb: () => Database.Database, config?: Sorokee
     const server = new McpServer(
         {
             name: "sorokeep",
-            version: "0.1.2",
+            version: VERSION,
         },
         {
             capabilities: {

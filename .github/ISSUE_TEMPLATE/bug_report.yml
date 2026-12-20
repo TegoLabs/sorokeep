@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before filing, check the [open issues](https://github.com/AbdulmalikAlayande/sorokeep/issues) for a duplicate.
-        If this is a security vulnerability (key leakage, unintended transactions, signature bypass), do **not** file it here — use [Security Advisories](https://github.com/AbdulmalikAlayande/sorokeep/security/advisories/new) instead.
+        Before filing, check the [open issues](https://github.com/TegoLabs/sorokeep/issues) for a duplicate.
+        If this is a security vulnerability (key leakage, unintended transactions, signature bypass), do **not** file it here — use [Security Advisories](https://github.com/TegoLabs/sorokeep/security/advisories/new) instead.
 
   - type: input
     id: version

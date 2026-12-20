@@ -97,7 +97,7 @@ function buildPlainText(event: AlertEvent): string {
 
     lines.push(
         ``,
-        `Sent by sorokeep — https://github.com/AbdulmalikAlayande/sorokeep`,
+        `Sent by sorokeep — https://github.com/TegoLabs/sorokeep`,
     );
 
     return lines.join("\n");
@@ -158,7 +158,7 @@ function buildHtmlBody(event: AlertEvent): string {
       </table>
     </div>
     <div style="padding:16px 24px;background:#f3f4f6;color:#9ca3af;font-size:12px;">
-      Sent by sorokeep &mdash; <a href="https://github.com/AbdulmalikAlayande/sorokeep" style="color:#9ca3af;">github.com/AbdulmalikAlayande/sorokeep</a>
+      Sent by sorokeep &mdash; <a href="https://github.com/TegoLabs/sorokeep" style="color:#9ca3af;">github.com/TegoLabs/sorokeep</a>
     </div>
   </div>
 </body>

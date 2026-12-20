@@ -15,7 +15,7 @@ This applies to all project spaces — GitHub issues, pull requests, discussions
 
 ## Enforcement
 
-If someone violates these standards, report it privately to the maintainer via a [GitHub Security Advisory](https://github.com/AbdulmalikAlayande/sorokeep/security/advisories/new) (used here as a private-by-default channel, not just for vulnerabilities) or by opening a private conversation with a repository maintainer.
+If someone violates these standards, report it privately to the maintainer via a [GitHub Security Advisory](https://github.com/TegoLabs/sorokeep/security/advisories/new) (used here as a private-by-default channel, not just for vulnerabilities) or by opening a private conversation with a repository maintainer.
 
 Maintainers will review reports, respond within a reasonable time, and take action proportional to the issue — ranging from a private warning to removal from the project's spaces for repeat or severe violations.
 
