@@ -33,7 +33,10 @@ COPY package*.json ./
 # They are not reachable from our package.json, so no override or audit fix
 # could clear them; removing the package manager from a production image is
 # both the fix and the right thing independently.
-RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+#
+# apk upgrade picks up security fixes released after the base image was built.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache --virtual .build-deps python3 make g++ \
     && npm ci --omit=dev \
     && apk del .build-deps \
     && npm cache clean --force \
