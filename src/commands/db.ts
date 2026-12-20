@@ -51,7 +51,13 @@ export function registerDbCommand(program: Command): void {
                 }
 
                 const mode = options.merge ? "merge" : "replace";
-                importDatabase(db, backup, { mode });
+                const kept = importDatabase(db, backup, { mode });
+                if (kept.includes("digest_configs")) {
+                    console.log(chalk.yellow("This backup predates digests: your current digest settings were kept."));
+                }
+                if (kept.includes("shared_budget_pools")) {
+                    console.log(chalk.yellow("This backup predates shared budget pools: your current pools were kept. Check which contracts belong to them."));
+                }
                 console.log(chalk.green("Database import complete"));
             } catch (error: unknown) {
                 const message = error instanceof Error ? error.message : String(error);

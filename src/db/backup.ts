@@ -52,6 +52,12 @@ const OPTIONAL_TABLES = new Set<string>([
     "shared_budget_pool_contracts",
 ]);
 
+/**
+ * Settings that belong to no contract. A backup that predates them says nothing
+ * about them, so restoring it leaves the current ones alone.
+ */
+const KEPT_WHEN_ABSENT = new Set<string>(["digest_configs", "shared_budget_pools"]);
+
 type Row = Record<string, unknown>;
 
 export type DatabaseBackup = { schema_version?: number } & Record<(typeof EXPORT_TABLES)[number], Row[]>;
@@ -85,7 +91,8 @@ export function isDatabaseEmpty(db: Database.Database): boolean {
     return true;
 }
 
-export function importDatabase(db: Database.Database, backup: DatabaseBackup, options?: { mode?: "replace" | "merge" }): void {
+/** Restore a backup. Returns the non-empty tables it left alone because the backup predates them. */
+export function importDatabase(db: Database.Database, backup: DatabaseBackup, options?: { mode?: "replace" | "merge" }): string[] {
     validateBackup(backup);
     const currentVersion = getCurrentSchemaVersion(db);
 
@@ -101,6 +108,7 @@ export function importDatabase(db: Database.Database, backup: DatabaseBackup, op
     const transaction = db.transaction((payload: DatabaseBackup) => {
         if (options?.mode !== "merge") {
             for (const table of [...EXPORT_TABLES].reverse()) {
+                if (payload[table] === undefined && KEPT_WHEN_ABSENT.has(table)) continue;
                 db.prepare(`DELETE FROM ${table}`).run();
             }
         }
@@ -124,6 +132,9 @@ export function importDatabase(db: Database.Database, backup: DatabaseBackup, op
 
     // Backups taken by earlier versions can carry raw keys.
     reportStoredSecretCleanup(removeStoredSecrets(db));
+
+    return [...KEPT_WHEN_ABSENT].filter((table) =>
+        !Object.hasOwn(backup, table) && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() !== undefined);
 }
 
 function selectTable(db: Database.Database, table: (typeof EXPORT_TABLES)[number]): Record<string, unknown>[] {

@@ -235,6 +235,20 @@ describe("database backup", () => {
             });
         });
 
+        it("keeps budget pools and digests that an older backup knows nothing about", () => {
+            const old = JSON.parse(JSON.stringify(exportDatabase(getDatabaseForTesting())));
+            delete old.digest_configs;
+            delete old.shared_budget_pools;
+            delete old.shared_budget_pool_contracts;
+
+            const target = getDatabaseForTesting();
+            target.prepare("INSERT INTO shared_budget_pools (name, monthly_limit_xlm, billing_cycle) VALUES ('p', 5, '2026-01')").run();
+            target.prepare("INSERT INTO digest_configs (channel_type, channel_target) VALUES ('webhook', 'https://x')").run();
+
+            expect(importDatabase(target, old)).toEqual(["digest_configs", "shared_budget_pools"]);
+            expect(exportDatabase(target)).toMatchObject({ shared_budget_pools: [{ name: "p" }], digest_configs: [{ channel_target: "https://x" }] });
+        });
+
         it("export output has a schema_version marker", () => {
             const db = getDatabaseForTesting();
             const exported = exportDatabase(db);
