@@ -1,0 +1,77 @@
+name: Long run on testnet
+
+# The real daemon against testnet for a week. A job may run for at most 6 hours,
+# so each part saves its data and the next one continues with it.
+# A pull request that changes the test gets two short parts instead.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["tests/soak/**", ".github/workflows/soak.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  part:
+    # Needs a repository secret, which forks do not get.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '[1,2]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Continue from the part before
+        if: matrix.part != 1
+        uses: actions/download-artifact@v8
+        with:
+          name: soak
+          path: soak
+
+      - name: Run
+        env:
+          # A different account for every workflow run.
+          SOAK_SEED: ${{ secrets.SOAK_SEED }}-${{ github.run_id }}
+          HOURS: ${{ github.event_name == 'pull_request' && '0.35' || '5.5' }}
+        run: npx tsx tests/soak/run.ts --data soak --hours "$HOURS"
+
+      - name: Show the report
+        if: always()
+        run: cat soak/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Anyone can download this. It holds testnet records, and never the key.
+      - name: Save for the next part
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak
+          path: |
+            soak
+            !soak/key
+          include-hidden-files: true
+          overwrite: true
+
+  server:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: The server setup works
+        env:
+          REF: ${{ github.event.pull_request.head.sha }}
+        run: |
+          sudo env REF="$REF" HOURS=0.1 bash tests/soak/server.sh
+          while systemctl is-active --quiet soak; do sleep 10; done
+          sudo journalctl -u soak --no-pager | tail -40
+          sudo grep -q "No problems found" /var/lib/soak/report.md
