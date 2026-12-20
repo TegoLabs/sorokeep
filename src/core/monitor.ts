@@ -18,7 +18,7 @@ import {
 } from "../db/repositories.js";
 import { StellarRpcClient } from "../rpc/client.js";
 import { deliverSingleAlert } from "../alerts/dispatcher.js";
-import { buildAlertEvent, type TTLAlertReason } from "../alerts/types.js";
+import { buildAlertEvent, reasonsSharingIncident, type TTLAlertReason } from "../alerts/types.js";
 import { runAutoExtensions, type PredictiveOptions } from "./extension.js";
 import { projectCrossingLedger } from "./predictive.js";
 import { getLogger } from "../logging/index.js";
@@ -223,7 +223,8 @@ async function processContract(
     const instanceKey = entries.find(e => e.entry_type === "instance")?.entry_key_xdr;
     const wasmHash = rpcResult.entries.find(e => e.entryKeyXdr === instanceKey)?.wasmHash;
     const wasmKey = wasmHash ? wasmCodeKeyXdr(wasmHash) : null;
-    if (wasmHash && wasmKey && followContractWasm(db, contractId, wasmHash, wasmKey)) {
+    const upgrade = wasmHash && wasmKey ? followUpgrade(db, contract, wasmHash, wasmKey, rpcResult.latestLedger) : undefined;
+    if (upgrade?.changed) {
         logger.warn(`Contract ${contractId} now runs WASM ${wasmHash}; watching that instead of its previous code`);
         result.contractsUpgraded++;
         entries = getEntriesForContract(db, contractId);
@@ -259,7 +260,7 @@ async function processContract(
             logger.warn(`Contract ${contractId}: entry ${entry.entry_key_xdr} is ${reason}`);
             for (const alertConfig of alertConfigs) {
                 if (!alertConfig.enabled) continue;
-                resolveAndNotify({
+                void resolveAndNotify({
                     db, alertConfig, contract, entry, remainingTTL: Math.min(0, lastKnownTTL),
                     ledger: rpcResult.latestLedger, result, reasons: ["unchecked"],
                 });
@@ -304,7 +305,7 @@ async function processContract(
         for (const alertConfig of alertConfigs) {
             if (!alertConfig.enabled) continue; // disabled configs never fire
 
-            const resolve = (reasons?: TTLAlertReason[]): void => resolveAndNotify({
+            const resolve = (reasons?: TTLAlertReason[]) => void resolveAndNotify({
                 db, alertConfig, contract, entry, remainingTTL, ledger: rpcResult.latestLedger, result, reasons,
             });
 
@@ -314,6 +315,9 @@ async function processContract(
             if (isExpired) {
                 fireAlert(db, alertConfig, entry, "expired", remainingTTL, rpcResult.latestLedger, result);
             } else if (remainingTTL < alertConfig.threshold_ledgers) {
+                // Back, but not for long. Closing these lets a second expiry alert
+                // again. The incident stays open, so no recovery notice is due.
+                resolveAlerts(db, entry.id, alertConfig.id, ["expired", "missing"]);
                 fireAlert(db, alertConfig, entry, "low_ttl", remainingTTL, rpcResult.latestLedger, result);
             } else {
                 resolve();
@@ -339,9 +343,7 @@ function fireAlert(
     if (!alertConfig.enabled) return;
 
     const coveredBy: TTLAlertReason[] =
-        reason === "unchecked" ? ["unchecked"]
-        : reason === "low_ttl" ? ["low_ttl", "expired", "missing"]
-        : ["expired", "missing"];
+        reason === "expired" || reason === "missing" ? ["expired", "missing"] : reasonsSharingIncident(reason);
     if (hasUnresolvedAlert(db, alertConfig.id, entry.id, coveredBy)) return;
 
     for (const target of alertTargets(db, alertConfig)) {
@@ -365,21 +367,44 @@ function fireAlert(
     );
 }
 
-/** Close a config's open alerts for an entry and tell each of its targets once. */
-function resolveAndNotify(opts: {
+/**
+ * Watch the code a contract runs now. Open alerts about its earlier code are
+ * closed first: an incident tool knows them by that code's key.
+ */
+export function followUpgrade(
+    db: Database.Database,
+    contract: Contract,
+    wasmHash: string,
+    wasmKeyXdr: string,
+    ledger: number,
+): { changed: boolean; notified: Promise<unknown> } {
+    const stale = getEntriesForContract(db, contract.id)
+        .filter(e => e.entry_type === "wasm" && e.entry_key_xdr !== wasmKeyXdr);
+    const notices = stale.flatMap(entry => getAlertConfigsForContract(db, contract.id).map(alertConfig => resolveAndNotify({
+        db, alertConfig, contract, entry, ledger,
+        remainingTTL: entry.live_until_ledger ? entry.live_until_ledger - ledger : 0,
+    })));
+    return { changed: followContractWasm(db, contract.id, wasmHash, wasmKeyXdr), notified: Promise.all(notices) };
+}
+
+/**
+ * Close a config's open alerts for an entry and tell each of its targets once.
+ * The returned promise settles when the targets have been tried.
+ */
+async function resolveAndNotify(opts: {
     db: Database.Database;
     alertConfig: AlertConfig;
     contract: Contract;
     entry: ContractEntry;
     remainingTTL: number;
     ledger: number;
-    result: MonitorCycleResult;
+    result?: MonitorCycleResult;
     reasons?: TTLAlertReason[];
-}): void {
+}): Promise<void> {
     const { db, alertConfig, contract, entry, remainingTTL, ledger, result, reasons } = opts;
     if (resolveAlerts(db, entry.id, alertConfig.id, reasons) === 0) return;
 
-    result.alertsResolved++;
+    if (result) result.alertsResolved++;
     logger.info(
         `Alert resolved — contract: ${contract.id}, ` +
         `entry: ${entry.entry_key_xdr}, ` +
@@ -401,7 +426,7 @@ function resolveAndNotify(opts: {
         firedAtLedger: ledger,
     });
 
-    for (const target of alertTargets(db, alertConfig)) {
+    await Promise.all(alertTargets(db, alertConfig).map(target =>
         // Best-effort — log failures so they're visible, but don't block.
         deliverSingleAlert(
             target.channel_type,
@@ -412,8 +437,8 @@ function resolveAndNotify(opts: {
             logger.warn(
                 `Resolution notification failed for config ${alertConfig.id} target ${target.channel_type}:${target.channel_target}: ${err instanceof Error ? err.message : String(err)}`,
             );
-        });
-    }
+        }),
+    ));
 }
 
 /**

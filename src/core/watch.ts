@@ -5,13 +5,13 @@ import {
     insertContract,
     upsertEntry,
     markEntryMissing,
-    followContractWasm,
     getEntriesForContract,
     updateLastCheckedLedger,
     getContract,
     updateLastIntrospectedAt,
     isIntrospectionCacheValid,
 } from "../db/repositories.js";
+import { followUpgrade } from "./monitor.js";
 import {getLogger} from "../logging/index.js";
 
 const logger = getLogger()
@@ -175,7 +175,9 @@ export async function watchContract(db: Database.Database, options: WatchOptions
 
         // Reuse the entry of earlier code instead of adding a second one.
         const wasmKey = instanceEntry.wasmHash ? wasmCodeKeyXdr(instanceEntry.wasmHash) : null;
-        if (wasmKey) followContractWasm(db, contractId, instanceEntry.wasmHash!, wasmKey);
+        if (wasmKey && existing) {
+            await followUpgrade(db, existing, instanceEntry.wasmHash!, wasmKey, instanceEntry.latestLedger).notified;
+        }
 
         // Store Instance Entry
         upsertEntry(db, {

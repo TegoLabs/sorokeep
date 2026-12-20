@@ -152,6 +152,11 @@ export function ttlAlertSummary(event: TTLAlertEvent): string {
     }
 }
 
+/** The reasons whose alerts share one incident, and so one ttlAlertDedupKey. */
+export function reasonsSharingIncident(reason: TTLAlertReason): TTLAlertReason[] {
+    return reason === "unchecked" ? ["unchecked"] : ["low_ttl", "expired", "missing"];
+}
+
 /**
  * Identity of a TTL alert, so an incident tool updates one incident. Monitoring
  * outages get their own: they recover independently of the TTL.

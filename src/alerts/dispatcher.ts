@@ -1,7 +1,7 @@
 import { withTimeout } from "../utils/timeout.js";
 import type Database from "better-sqlite3";
 import { getUndeliveredAlerts, hasUnresolvedAlert, markAlertDelivered, incrementRetryCount, MAX_RETRY_COUNT } from "../db/repositories.js";
-import { buildAlertEvent, type AlertEvent, type AlertChannel } from "./types.js";
+import { buildAlertEvent, reasonsSharingIncident, type AlertEvent, type AlertChannel } from "./types.js";
 import { registerBuiltinChannels } from "./builtins.js";
 import { listAlertChannels } from "./registry.js";
 import { getLogger } from "../logging/index.js";
@@ -161,7 +161,7 @@ export async function deliverPendingAlerts(
             if (!channel) throw new Error(`Unknown channel type: ${alert.channelType}`);
             await withTimeout(channel.send(alert.channelTarget, event, alert.webhookSecret), SEND_TIMEOUT_MS, alert.channelType);
             markAlertDelivered(db, alert.alertFiredId);
-            if (alert.resolved && !hasUnresolvedAlert(db, alert.alertConfigId, alert.entryId)) {
+            if (alert.resolved && !hasUnresolvedAlert(db, alert.alertConfigId, alert.entryId, reasonsSharingIncident(alert.reason))) {
                 // Its recovery notice went out before this, so repeat it: otherwise
                 // the late alert would stay open in tools such as PagerDuty.
                 const recovery = buildAlertEvent({

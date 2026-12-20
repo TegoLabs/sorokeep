@@ -97,6 +97,32 @@ describe("problems that must never pass silently", () => {
         expect(getContractStatus(db, ID).entries[0]!.status).toBe("warning");
     });
 
+    it("alerts again when an entry that was restored only for a short time expires again", async () => {
+        seed(LEDGER - 10);
+        await cycle();
+        await cycle(live(100));
+        expect(openReasons()).toEqual(["low_ttl"]);
+        // Nothing has recovered yet, so nobody is told that it has.
+        expect(deliverSingleAlert).not.toHaveBeenCalled();
+
+        await cycle(live(-1));
+        expect(reasons()).toEqual(["expired", "low_ttl", "expired"]);
+    });
+
+    it("closes a late outage alert even while the TTL is low", async () => {
+        seed(LEDGER + 100);
+        getEntryTTLs.mockRejectedValueOnce(new Error("rpc down"));
+        checkedHoursAgo(2);
+        await runMonitorCycle(db, "testnet");
+        await cycle(live(100));
+
+        const send = vi.fn().mockResolvedValue(undefined);
+        await deliverPendingAlerts(db, "testnet", { webhook: { send } });
+        expect(send.mock.calls.map(call => [call[1].type, call[1].reason])).toEqual([
+            ["threshold_crossed", "unchecked"], ["alert_resolved", "unchecked"], ["threshold_crossed", "low_ttl"],
+        ]);
+    });
+
     it("alerts once when a contract cannot be checked for over an hour, and again in the next outage", async () => {
         seed(LEDGER + 100);
         getEntryTTLs.mockRejectedValue(new Error("rpc down"));
@@ -205,6 +231,22 @@ describe("problems that must never pass silently", () => {
         expect(db.prepare("SELECT SUM(cost_xlm) FROM extension_history").pluck().get()).toBe(2);
 
         expect((await cycle(instance, live(99, newKey))).contractsUpgraded).toBe(0);
+    });
+
+    it("closes the old code's incident when a contract is upgraded", async () => {
+        const [oldHash, newHash] = ["aa".repeat(32), "bb".repeat(32)];
+        const [oldKey, newKey] = [wasmCodeKeyXdr(oldHash)!, wasmCodeKeyXdr(newHash)!];
+        seed(LEDGER + 9000);
+        upsertEntry(db, { contract_id: ID, entry_key_xdr: oldKey, entry_type: "wasm", live_until_ledger: LEDGER + 100 });
+        await cycle({ ...live(9000), wasmHash: oldHash }, live(100, oldKey));
+        expect(openReasons()).toEqual(["low_ttl"]);
+
+        const instance = { ...live(9000), wasmHash: newHash };
+        getEntryTTLs.mockResolvedValueOnce({ latestLedger: LEDGER, entries: [instance, live(100, oldKey)] });
+        await cycle(instance, live(9000, newKey));
+        expect(openReasons()).toEqual([]);
+        expect(deliverSingleAlert).toHaveBeenCalledTimes(1);
+        expect(deliverSingleAlert.mock.calls[0]![2]).toMatchObject({ type: "alert_resolved", entry: { keyXdr: oldKey } });
     });
 
     it("says what is wrong in the alert text", () => {
