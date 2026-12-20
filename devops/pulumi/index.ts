@@ -25,6 +25,8 @@ const DEFAULT_SOROKEEP_REF = "cc8dfaaa758365a701370397d963301194c2e0ea";
 export class SorokeepDaemon extends pulumi.ComponentResource {
     public readonly instanceId: pulumi.Output<string>;
     public readonly publicIp: pulumi.Output<string>;
+    /** The disk that holds the database. */
+    public readonly dataVolumeId: pulumi.Output<string>;
 
     constructor(name: string, args: SorokeepDaemonArgs, opts?: pulumi.ComponentResourceOptions) {
         super("pkg:index:SorokeepDaemon", name, {}, opts);
@@ -179,10 +181,12 @@ docker run -d --name sorokeep --restart unless-stopped --env-file /etc/sorokeep/
 
         this.instanceId = instance.id;
         this.publicIp = instance.publicIp;
+        this.dataVolumeId = dataVolume.id;
 
         this.registerOutputs({
             instanceId: this.instanceId,
             publicIp: this.publicIp,
+            dataVolumeId: this.dataVolumeId,
         });
     }
 }

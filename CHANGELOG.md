@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- `pulumi up` in `devops/pulumi` creates the server. It created nothing
 - Terraform and Pulumi on Ubuntu 24.04: setup stopped at a package that no longer exists, before installing sorokeep
 - With several RPC endpoints configured, an unclear answer to a submitted transaction could lead to a second one, paid for twice. The original is now looked up first
 - Fees are no longer counted against a budget when the RPC refused the transaction or it expired unused, and are counted when a manual extension or restore never reports its result

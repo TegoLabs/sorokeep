@@ -116,3 +116,19 @@ jobs:
 
     - name: Run the contract life test
       run: npm run test:e2e:network
+
+  # Runs what users deploy: the compose setups, and the setup script of the
+  # Terraform and Pulumi server on clean Ubuntu.
+  deployments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [compose, cloud-server]
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+
+    - name: Deploy and check
+      run: bash tests/deploy/${{ matrix.setup }}.sh

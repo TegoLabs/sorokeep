@@ -1,3 +1,4 @@
 name: sorokeep-daemon
 runtime: nodejs
+main: stack.ts
 description: Pulumi TypeScript component for deploying the Sorokeep daemon on AWS EC2

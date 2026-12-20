@@ -15,6 +15,13 @@ jobs:
   terraform:
     name: Validate and Plan
     runs-on: ubuntu-latest
+    # A local AWS simulator, so apply can run without an account.
+    services:
+      aws:
+        image: motoserver/moto:5.1.4
+        env:
+          MOTO_IAM_LOAD_MANAGED_POLICIES: "true"
+        ports: ["5000:5000"]
     defaults:
       run:
         working-directory: ./devops/terraform
@@ -36,3 +43,20 @@ jobs:
           AWS_ACCESS_KEY_ID: "mock_access_key"
           AWS_SECRET_ACCESS_KEY: "mock_secret_key"
           AWS_DEFAULT_REGION: "us-east-1"
+
+      - name: A new version replaces the server and keeps its data disk
+        env:
+          AWS_ENDPOINT_URL: "http://localhost:5000"
+          AWS_ACCESS_KEY_ID: "x"
+          AWS_SECRET_ACCESS_KEY: "x"
+          TF_VAR_ami_id: "ami-12c6146b"
+          TF_VAR_ci_dry_run: "true"
+        run: |
+          ids() { terraform show -json | jq -r --arg type "$1" '.values.root_module.resources[] | select(.type == $type) | .values.id'; }
+          terraform apply -auto-approve
+          terraform plan -detailed-exitcode
+          server=$(ids aws_instance) disk=$(ids aws_ebs_volume)
+          terraform apply -auto-approve -var sorokeep_ref=1111111111111111111111111111111111111111
+          [ "$(ids aws_instance)" != "$server" ]
+          [ "$(ids aws_ebs_volume)" = "$disk" ]
+          terraform destroy -auto-approve
