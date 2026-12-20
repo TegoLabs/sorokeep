@@ -19,7 +19,7 @@ retry() {
     echo "ok: $what"
 }
 sorokeep() { "${compose[@]}" exec -T sorokeep node /app/dist/index.js "$@"; }
-watched() { sorokeep list | grep -q native-xlm; }
+watched() { sorokeep contracts | grep -q native-xlm; }
 scraped() { curl -sf 'http://localhost:9090/api/v1/query?query=sorokeep_contracts_tracked' | jq -e '.data.result[0].value[1] == "1"'; }
 dashboard() { curl -sf -u admin:admin 'http://localhost:3000/api/search?query=Sorokeep' | jq -e 'length > 0'; }
 ready() { "${compose[@]}" exec -T sorokeep node -e 'fetch("http://127.0.0.1:9464/readyz").then(r => process.exit(r.ok ? 0 : 1))'; }

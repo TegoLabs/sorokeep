@@ -75,6 +75,6 @@ docker rm -fv deploy-server >/dev/null
 
 echo "== replacement server"
 server
-sorokeep list | grep native-xlm
+sorokeep contracts | grep native-xlm
 echo "ok: the database survived"
 docker exec deploy-server bash -c "docker stop sorokeep >/dev/null && umount /var/lib/sorokeep && losetup -d $disk" || true
