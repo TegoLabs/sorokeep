@@ -55,13 +55,13 @@ Sorokeep generates a CycloneDX Software Bill of Materials (SBOM) for every relea
 
 ## Features
 
-- **Watch & Introspect** — Register contracts, footprint discovery from on-chain transactions, and introspection specs
+- **Watch & Introspect** — Register contracts and the storage entries you want kept alive
 - **Monitor** — Continuous TTL polling with configurable intervals via a long-running daemon
-- **Alert** — Decoupled, queue-backed multi-channel notifications (Webhook with HMAC-SHA256, Slack Block Kit, Discord, Telegram, PagerDuty) with robust retry logic for low TTLs, resource usage spikes, and state changes
+- **Alert** — Decoupled, queue-backed multi-channel notifications (Webhook with HMAC-SHA256, Slack Block Kit, Discord, Telegram, PagerDuty) with robust retry logic for low, expired, missing and unchecked entries
 - **Auto-Extend** — Policy-based automatic TTL extension with transaction simulation before submission via `ExtendFootprintTTLOp`
 - **Restore** — Recover archived entries via `RestoreFootprintOp` with pre-submission simulation
-- **Cost & Resource Tracking** — Track extension history, XLM costs, 30-day projections, resource usage logs, and enforce configurable monthly budgets to prevent runaway spend
-- **Inspect** — Inspect on-chain state, parse SAC token balances, and diff state changes
+- **Cost & Resource Tracking** — Track extension history, XLM costs, 30-day projections, and enforce configurable monthly budgets to prevent runaway spend
+- **Inspect** — Inspect on-chain state and parse SAC token balances
 - **Channels** — Manage funded channel accounts for concurrent transaction submissions without sequence bottlenecks
 - **Local-First** — All state stored in a SQLite database-backed queue. No external services beyond a Stellar RPC endpoint
 - **AI-Ready** — Built-in Model Context Protocol (MCP) server exposing tools for AI agents to interact with Sorokeep's data natively
@@ -176,11 +176,10 @@ $ sorokeep watch CDLZFC3S...CYSC --network testnet --name "XLM Native Token"
   Run 'sorokeep guard CDLZFC3S...CYSC' to enable auto-extension.
 ```
 
-Entry discovery happens in layers:
+Two kinds of entries are tracked:
 
 1. **Deterministic** (automatic) — Contract instance and WASM code entries, derived from the contract ID and WASM hash. Always tracked.
-2. **Footprint-based** (daemon) — Discovered by scanning on-chain transaction events for storage keys your contract uses.
-3. **Manual** (opt-in) — Specific storage keys declared via `--storage-keys`.
+2. **Manual** (opt-in) — Specific storage keys declared via `--storage-keys`.
 
 ---
 
@@ -398,7 +397,7 @@ Manage funded channel accounts used to submit extension and restoration transact
 
 ### `sorokeep inspect`
 
-Inspect on-chain state directly. Can parse Stellar Asset Contract (SAC) token balances, diff state changes, and decode XDR without manual intervention.
+Inspect on-chain state directly. Can parse Stellar Asset Contract (SAC) token balances and decode XDR without manual intervention.
 
 ---
 

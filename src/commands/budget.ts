@@ -5,6 +5,11 @@ import { getContract } from "../db/repositories.js";
 import { setContractBudget, getMonthlySpendProgress } from "../core/budget.js";
 import { formatContractID, validateContractId } from "../utils/formatting.js";
 
+/** At least two decimals, but never hides a small amount: extensions cost fractions of an XLM. */
+function formatXlm(amount: number): string {
+    return amount.toFixed(7).replace(/0{1,5}$/, "");
+}
+
 export function registerBudgetCommand(program: Command): void {
     const budgetCmd = program
         .command("budget")
@@ -120,7 +125,7 @@ export function registerBudgetCommand(program: Command): void {
             const bar = chalk.green("█".repeat(filledWidth)) + chalk.dim("░".repeat(emptyWidth));
             
             console.log(`  ${bar} ${percentage.toFixed(1)}%`);
-            console.log(`  ${spend.toFixed(2)} / ${limit.toFixed(2)} XLM spent this month`);
+            console.log(`  ${formatXlm(spend)} / ${formatXlm(limit)} XLM spent this month`);
             console.log();
         });
 }

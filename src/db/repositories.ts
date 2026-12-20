@@ -366,7 +366,6 @@ export function followContractWasm(
         SET entry_key_xdr = ?, live_until_ledger = NULL, last_modified_ledger = NULL, missing_since_ledger = NULL
         WHERE id = ?
       `).run(wasmKeyXdr, current.id);
-      db.prepare("DELETE FROM ttl_samples WHERE entry_id = ?").run(current.id);
     }
     // Earlier versions added a second entry when an upgraded contract was watched again.
     for (const { id } of stale) {
@@ -2198,76 +2197,4 @@ export function getDigestConfigs(
             `SELECT * FROM digest_configs WHERE network = ? AND enabled = 1 ORDER BY id ASC`,
         )
         .all(network) as DigestConfig[];
-}
-
-// ─── TTL Samples (issue #492 — predictive scheduling) ────────────────────────
-
-/**
- * Maximum number of TTL samples retained per contract entry.
- * Older samples beyond this limit are pruned on each insert.
- */
-export const MAX_TTL_SAMPLES = 10;
-
-export interface TTLSampleRow {
-    id: number;
-    entry_id: number;
-    sampledAtLedger: number;
-    liveUntilLedger: number;
-    recorded_at: string;
-}
-
-/**
- * Persist a single TTL reading for a contract entry.
- * Call `pruneOldTTLSamples` after inserting to keep the window bounded.
- */
-export function insertTTLSample(
-    db: Database.Database,
-    entryId: number,
-    sampledAtLedger: number,
-    liveUntilLedger: number,
-): void {
-    db.prepare(`
-        INSERT INTO ttl_samples (entry_id, sampled_at_ledger, live_until_ledger)
-        VALUES (?, ?, ?)
-    `).run(entryId, sampledAtLedger, liveUntilLedger);
-}
-
-/**
- * Return up to `limit` TTL samples for an entry, newest first.
- * Defaults to MAX_TTL_SAMPLES.
- */
-export function getTTLSamples(
-    db: Database.Database,
-    entryId: number,
-    limit = MAX_TTL_SAMPLES,
-): Array<{ sampledAtLedger: number; liveUntilLedger: number }> {
-    return db.prepare(`
-        SELECT sampled_at_ledger AS sampledAtLedger,
-               live_until_ledger AS liveUntilLedger
-        FROM ttl_samples
-        WHERE entry_id = ?
-        ORDER BY sampled_at_ledger DESC
-        LIMIT ?
-    `).all(entryId, limit) as Array<{ sampledAtLedger: number; liveUntilLedger: number }>;
-}
-
-/**
- * Delete samples beyond MAX_TTL_SAMPLES for the given entry, keeping the
- * newest MAX_TTL_SAMPLES rows.  Call this after every insert.
- */
-export function pruneOldTTLSamples(
-    db: Database.Database,
-    entryId: number,
-    keep = MAX_TTL_SAMPLES,
-): void {
-    db.prepare(`
-        DELETE FROM ttl_samples
-        WHERE entry_id = ?
-          AND id NOT IN (
-              SELECT id FROM ttl_samples
-              WHERE entry_id = ?
-              ORDER BY sampled_at_ledger DESC
-              LIMIT ?
-          )
-    `).run(entryId, entryId, keep);
 }

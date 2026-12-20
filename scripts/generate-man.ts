@@ -22,7 +22,7 @@ function getRendererCommand() {
 export function buildManPage() {
   const program = createProgram();
   const description = program.description();
-  const commandEntries = program.commands
+  const commandEntries = program.createHelp().visibleCommands(program)
     .filter((command) => command.name() && command.name() !== "help")
     .map((command) => [command.name(), command.description() ?? ""] as const);
 

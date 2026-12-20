@@ -172,10 +172,7 @@ sorokeep alerts add [options]
 | `--routing-key <key>` | PagerDuty integration key (required for `pagerduty`) |
 | `--secret <secret>` | HMAC secret for webhook signing (auto-generated if omitted for webhooks) |
 | `--threshold <ledgers>` | TTL threshold in number of ledgers (for TTL-based alerts) |
-| `--cpu-limit <instructions>`| CPU instruction limit for resource alerts (default: 100,000,000) |
-| `--mem-limit <bytes>` | Memory byte limit for resource alerts (default: 50,000,000) |
 
-**Note:** You must specify either `--threshold` (for TTL alerts) or `--cpu-limit`/`--mem-limit` (for resource alerts). You cannot mix them.
 
 #### `alerts list`
 

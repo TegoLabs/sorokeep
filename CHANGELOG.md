@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
 
 ### Changed
+- `history`, `resources` and resource alerts (`--cpu-limit`, `--mem-limit`) are hidden: nothing records the data they need yet. Adding a resource alert says that it will not fire
 - Upgrade stellar-sdk to 16.4.1: earlier versions cannot decode protocol 30, which testnet and mainnet now run
 - Budgets run per calendar month (UTC) everywhere; `budget status` and the budget metric previously used the last 30 days
 - `guard --max-fee none` removes a fee ceiling; leaving `--max-fee` out now keeps the current one
@@ -35,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- `guard --predictive` extends early as documented, and `status` predicts when an entry reaches its threshold. Neither ever did anything
+- `budget status` shows small amounts instead of rounding them to 0.00
 - `sorokeep check` looks at the network instead of the last saved reading. It passed when a contract had never been checked, had no entries, or `--fail-under` was not a number
 - The GitHub Action works: it called `check` with options that did not exist, and its script could not run on GitHub's Linux machines. CI now runs it
 - Backups restore fee ceilings, predictive cycles, extra alert targets, per-entry-type policies, budget pools, digests, group poll intervals and policy history; they were dropped without warning

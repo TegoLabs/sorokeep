@@ -458,7 +458,7 @@ describe("e2e: monitoring daemon execution cycles", () => {
             await startDaemon(db, "testnet", { intervalMs: 5000 });
 
             expect(mockRunAutoExtensions).toHaveBeenCalledTimes(1);
-            expect(mockRunAutoExtensions).toHaveBeenCalledWith(db, "testnet", undefined, undefined, undefined);
+            expect(mockRunAutoExtensions).toHaveBeenCalledWith(db, "testnet", undefined, undefined, { ledgersPerCycle: expect.any(Number) });
         });
 
         it("continues execution even if auto-extensions fails", async () => {

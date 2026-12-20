@@ -55,7 +55,7 @@ While this script works for simple use cases, production smart contract deployme
 
 ### 1. Silent Failures & Lack of Multi-Channel Alerting
 - **Manual Scripts**: Cron failures (RPC timeouts, out-of-gas errors, bad secret keys) write to local stdout/stderr or log files. If unmonitored, the script fails silently while the contract TTL silently decays toward zero.
-- **Sorokeep**: Uses a decoupled, queue-backed alerting subsystem (`sorokeep alerts`). Supports Webhooks (HMAC-SHA256 signed), Slack Block Kit, Discord Embeds, Telegram, PagerDuty, Opsgenie, Microsoft Teams, and Matrix. Alerts fire on threshold breaches, resource spikes, state changes, and budget limits.
+- **Sorokeep**: Uses a decoupled, queue-backed alerting subsystem (`sorokeep alerts`). Supports Webhooks (HMAC-SHA256 signed), Slack Block Kit, Discord Embeds, Telegram, PagerDuty, Opsgenie, Microsoft Teams, and Matrix. Alerts fire on low, expired, missing and unchecked entries, and on budget limits.
 
 ### 2. Footprint Discovery & Blind Spots
 - **Manual Scripts**: A contract does not only consist of its contract ID. It also relies on its WASM code entry and potentially dozens of persistent data entries. Manual scripts often extend only the contract instance, forgetting WASM code or storage keys. If the WASM code expires, the entire contract freezes.

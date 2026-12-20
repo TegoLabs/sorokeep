@@ -39,7 +39,7 @@ const EXPORT_TABLES = [
     "resource_alerts_fired",
 ] as const;
 
-/** Bookkeeping, and readings the daemon collects again by itself. */
+/** Bookkeeping, and TTL readings that nothing uses any more. */
 export const NOT_BACKED_UP = ["schema_migrations", "ttl_samples"];
 
 /** Absent from backups written before they were added to the export. */

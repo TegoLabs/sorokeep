@@ -9,7 +9,8 @@ import { formatContractID, validateContractId } from "../utils/formatting.js";
 
 export function registerHistoryCommand(program: Command): void {
     program
-        .command("history <contract-id>")
+        // Hidden until the daemon records the data this shows.
+        .command("history <contract-id>", { hidden: true })
         .description("Show state change history for a contract")
         .option("--limit <n>", "Max number of records to show", "20")
         .option("--entry <keyXdr>", "Filter by specific entry key XDR")

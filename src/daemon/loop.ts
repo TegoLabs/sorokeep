@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { runMonitorCycle, type MonitorCycleResult } from "../core/monitor.js";
+import { ledgersPerInterval } from "../core/predictive.js";
 import { deliverPendingAlerts } from "../alerts/dispatcher.js";
 import { vacuumDatabase } from "../db/database.js";
 import { aggregateDailyCostSnapshots, getAllContracts, getDigestConfigs, getGroupsForContract } from "../db/repositories.js";
@@ -104,11 +105,12 @@ export async function startDaemon(
     }
 
     // Run the initial cycle immediately.
-    await executeCycle(db, network, rpcUrl, options?.feeSponsorSecret, onCycle);
+    const ledgersPerCycle = ledgersPerInterval(effectiveIntervalMs);
+    await executeCycle(db, network, rpcUrl, options?.feeSponsorSecret, ledgersPerCycle, onCycle);
 
     // Schedule repeating cycles.
     intervalHandle = setInterval(() => {
-        void scheduledTick(db, network, rpcUrl, options?.feeSponsorSecret, onCycle);
+        void scheduledTick(db, network, rpcUrl, options?.feeSponsorSecret, ledgersPerCycle, onCycle);
     }, effectiveIntervalMs);
 }
 
@@ -150,6 +152,7 @@ async function executeCycle(
     network: string,
     rpcUrl: string | undefined,
     feeSponsorSecret: string | undefined,
+    ledgersPerCycle: number,
     onCycle: DaemonOptions["onCycle"],
 ): Promise<void> {
     cycleInFlight = true;
@@ -168,7 +171,7 @@ async function executeCycle(
         const monitorSpan = startChildSpan("Monitor");
         let result: MonitorCycleResult;
         try {
-            result = await runMonitorCycle(db, network, rpcUrl, feeSponsorSecret);
+            result = await runMonitorCycle(db, network, rpcUrl, feeSponsorSecret, { ledgersPerCycle });
         } catch (monitorErr) {
             endSpan(monitorSpan, monitorErr);
             throw monitorErr;
@@ -231,6 +234,7 @@ async function scheduledTick(
     network: string,
     rpcUrl: string | undefined,
     feeSponsorSecret: string | undefined,
+    ledgersPerCycle: number,
     onCycle: DaemonOptions["onCycle"],
 ): Promise<void> {
     if (cycleInFlight) {
@@ -241,7 +245,7 @@ async function scheduledTick(
 
     await runScheduledVacuum(db);
     await runScheduledDigest(db, network);
-    await executeCycle(db, network, rpcUrl, feeSponsorSecret, onCycle);
+    await executeCycle(db, network, rpcUrl, feeSponsorSecret, ledgersPerCycle, onCycle);
 }
 
 async function runScheduledVacuum(db: Database.Database): Promise<void> {

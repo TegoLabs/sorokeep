@@ -16,7 +16,6 @@ import {
     getAlertConfigTargets,
     getExtensionHistory,
     getEffectivePolicy,
-    getTTLSamples,
     type EntryType,
 
 } from "../db/repositories.js";
@@ -30,7 +29,7 @@ import { loadConfig } from "../utils/config.js";
 import { buildBudgetExhaustedAlertEvent, buildAlertEvent } from "../alerts/types.js";
 import { deliverSingleAlert } from "../alerts/dispatcher.js";
 import { SimulationCacheManager, computeFootprintHash } from "./simulation_cache.js";
-import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
+import { predictiveLeadLedgers } from "./predictive.js";
 
 const logger = getLogger().child({ component: "Extension" });
 
@@ -160,7 +159,7 @@ export interface PredictiveOptions {
     predictiveCycles?: number;
     /**
      * Approximate ledger interval between daemon cycles.
-     * Defaults to 60 ledgers (~5 minutes at 5 s/ledger).
+     * The daemon passes the value for its polling interval. Defaults to 60.
      */
     ledgersPerCycle?: number;
 }
@@ -487,31 +486,16 @@ export async function runAutoExtensions(
             // Reactive path: TTL already below threshold.
             if (remaining >= 0 && remaining < effectivePolicy.extend_when_below_ledgers) return true;
 
-            // Predictive path (opt-in, issue #492): trigger early when the
-            // decay-rate projection crosses the threshold within the next
-            // N daemon cycles, even though the current TTL is still above it.
+            // Predictive path (opt-in, issue #492): extend up to N daemon
+            // cycles before the threshold is reached.
             const cycles = predictiveOpts?.predictiveCycles ?? policy.predictive_cycles ?? 0;
-            if (cycles > 0 && remaining >= effectivePolicy.extend_when_below_ledgers) {
-                const ledgersPerCycle = predictiveOpts?.ledgersPerCycle ?? 60;
-                const horizonLedgers = latestLedger + cycles * ledgersPerCycle;
-
-                const samples = getTTLSamples(db, e.id);
-                const decayRate = computeDecayRate(samples);
-                const projectedCrossing = projectCrossingLedger(
-                    decayRate,
-                    remaining,
-                    effectivePolicy.extend_when_below_ledgers,
-                    latestLedger,
+            const lead = predictiveLeadLedgers(cycles, predictiveOpts?.ledgersPerCycle ?? 60, effectivePolicy);
+            if (lead > 0 && remaining >= 0 && remaining < effectivePolicy.extend_when_below_ledgers + lead) {
+                logger.info(
+                    `Predictive extension triggered for ${e.entry_key_xdr} (contract ${contract.id}): ` +
+                    `${remaining} ledgers left, threshold ${effectivePolicy.extend_when_below_ledgers}`,
                 );
-
-                if (projectedCrossing !== null && projectedCrossing <= horizonLedgers) {
-                    logger.info(
-                        `Predictive extension triggered for ${e.entry_key_xdr} ` +
-                        `(contract ${contract.id}): projected crossing at ledger ${projectedCrossing}, ` +
-                        `horizon ${horizonLedgers}`,
-                    );
-                    return true;
-                }
+                return true;
             }
 
             return false;

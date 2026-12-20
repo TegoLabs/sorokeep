@@ -11,9 +11,6 @@ import {
     recordAlertFired,
     resolveAlerts,
     getAlertConfigTargets,
-    insertTTLSample,
-    pruneOldTTLSamples,
-    getTTLSamples,
     getExtensionPolicy,
     type AlertConfig,
     type Contract,
@@ -23,7 +20,7 @@ import { StellarRpcClient } from "../rpc/client.js";
 import { deliverSingleAlert } from "../alerts/dispatcher.js";
 import { buildAlertEvent, type TTLAlertReason } from "../alerts/types.js";
 import { runAutoExtensions, type PredictiveOptions } from "./extension.js";
-import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
+import { projectCrossingLedger } from "./predictive.js";
 import { getLogger } from "../logging/index.js";
 import { getTracer, endSpan } from "../observability/tracing.js";
 import type { Span } from "@opentelemetry/api";
@@ -284,29 +281,15 @@ async function processContract(
 
         result.entriesUpdated++;
 
-        // 3b. Record TTL sample for predictive decay-rate calculation (issue #492).
-        insertTTLSample(db, entry.id, rpcResult.latestLedger, rpcEntry.liveUntilLedgerSeq);
-        pruneOldTTLSamples(db, entry.id);
-
-        // 3c. Compute projected crossing ledger for this entry when a policy exists.
+        // 3b. Project when this entry reaches the extension threshold, if a policy exists.
         const thresholdLedgers = policy?.extend_when_below_ledgers ?? null;
         if (thresholdLedgers !== null) {
-            const samples = getTTLSamples(db, entry.id);
-            const decayRate = computeDecayRate(samples);
-            const projectedLedger = projectCrossingLedger(
-                decayRate,
-                rpcEntry.remainingTTL,
-                thresholdLedgers,
-                rpcResult.latestLedger,
-            );
-
+            const projectedLedger = projectCrossingLedger(rpcEntry.liveUntilLedgerSeq, thresholdLedgers);
             result.projectedCrossings.push({
                 contractId,
                 entryKeyXdr: entry.entry_key_xdr,
                 projectedCrossingLedger: projectedLedger,
-                projectedCrossingAt: projectedLedger !== null
-                    ? approximateLedgerTimestamp(projectedLedger, rpcResult.latestLedger)
-                    : null,
+                projectedCrossingAt: approximateLedgerTimestamp(projectedLedger, rpcResult.latestLedger),
             });
         }
 

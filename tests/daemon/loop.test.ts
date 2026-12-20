@@ -330,7 +330,7 @@ describe("daemon loop", () => {
             await startDaemon(db, "testnet", { intervalMs: 300000 });
 
             expect(mockRunMonitorCycle).toHaveBeenCalledTimes(1);
-            expect(mockRunMonitorCycle).toHaveBeenCalledWith(db, "testnet", undefined, undefined);
+            expect(mockRunMonitorCycle).toHaveBeenCalledWith(db, "testnet", undefined, undefined, { ledgersPerCycle: 55 });
         });
 
         it("passes the custom rpcUrl to runMonitorCycle when provided", async () => {
@@ -346,6 +346,7 @@ describe("daemon loop", () => {
                 "mainnet",
                 "https://custom-rpc.example.com",
                 undefined,
+                { ledgersPerCycle: 11 },
             );
         });
 

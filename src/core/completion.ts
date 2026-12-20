@@ -9,7 +9,6 @@ export const TOP_LEVEL_COMMANDS = [
   "alerts",
   "guard",
   "costs",
-  "resources",
   "restore",
   "channels",
   "completion",
@@ -17,7 +16,7 @@ export const TOP_LEVEL_COMMANDS = [
 
 export const ALERTS_SUBCOMMANDS = ["add", "list", "remove", "test", "history"];
 export const CHANNELS_SUBCOMMANDS = ["add", "list", "fund"];
-export const STATUS_CONTRACT_COMMANDS = ["status", "check", "resources", "costs", "guard", "restore"];
+export const STATUS_CONTRACT_COMMANDS = ["status", "check", "costs", "guard", "restore"];
 
 export function getCompletionSuggestions(
   db: Database.Database,
@@ -84,7 +83,7 @@ export function renderFishCompletionScript(): string {
     "function __sorokeep_complete",
     "  set -l cmd (commandline -poc)",
     "  if test (count $cmd) -le 1",
-    "    printf '%s\\n' watch status check daemon alerts guard costs resources restore channels completion",
+    "    printf '%s\\n' watch status check daemon alerts guard costs restore channels completion",
     "    return",
     "  end",
     "  set -l current (commandline -t)",
