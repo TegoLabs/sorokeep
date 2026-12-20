@@ -1,3 +1,4 @@
+import { withTimeout } from "../utils/timeout.js";
 import type Database from "better-sqlite3";
 import { getUndeliveredAlerts, hasUnresolvedAlert, markAlertDelivered, incrementRetryCount, MAX_RETRY_COUNT } from "../db/repositories.js";
 import { buildAlertEvent, type AlertEvent, type AlertChannel } from "./types.js";
@@ -7,6 +8,9 @@ import { getLogger } from "../logging/index.js";
 import { getAlertChannel } from "./registry.js";
 import { alertsDeliveredTotal, alertsFailedTotal, alertsAbandonedTotal, alertDeliveryDurationSeconds } from "../observability/metrics/alerts.js";
 import "./builtins.js"; // Ensure builtins are registered
+
+/** One channel that never answers must not hold up the others, or the next check. */
+const SEND_TIMEOUT_MS = 30_000;
 
 const logger = getLogger().child({ component: "AlertDispatcher" });
 
@@ -155,7 +159,7 @@ export async function deliverPendingAlerts(
         try {
             const channel = channels[alert.channelType];
             if (!channel) throw new Error(`Unknown channel type: ${alert.channelType}`);
-            await channel.send(alert.channelTarget, event, alert.webhookSecret);
+            await withTimeout(channel.send(alert.channelTarget, event, alert.webhookSecret), SEND_TIMEOUT_MS, alert.channelType);
             markAlertDelivered(db, alert.alertFiredId);
             if (alert.resolved && !hasUnresolvedAlert(db, alert.alertConfigId, alert.entryId)) {
                 // Its recovery notice went out before this, so repeat it: otherwise
@@ -217,7 +221,7 @@ export async function deliverSingleAlert(
     try {
         const channel = channels[channelType];
         if (!channel) throw new Error(`Unknown channel type: ${channelType}`);
-        await channel.send(channelTarget, event, webhookSecret ?? null);
+        await withTimeout(channel.send(channelTarget, event, webhookSecret ?? null), SEND_TIMEOUT_MS, channelType);
         alertsDeliveredTotal.inc({ channel_type: channelType });
         return true;
     } catch (error: unknown) {

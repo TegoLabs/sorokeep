@@ -13,6 +13,7 @@ import {
     Asset,
 } from "@stellar/stellar-sdk";
 import chalk from "chalk";
+import { NoAnswerError, withTimeout } from "../utils/timeout.js";
 import { getLogger } from "../logging/index.js";
 // CostSummary removed — no longer exported from costs.js
 
@@ -64,6 +65,7 @@ const NETWORK_ERROR_MESSAGE_PATTERNS = [
 /** Detects whether an error (or its cause chain) looks like a network-level failure. */
 export function isNetworkError(error: unknown, seen = new Set<unknown>()): boolean {
     if (!error || typeof error !== "object" || seen.has(error)) return false;
+    if (error instanceof NoAnswerError) return true;
     seen.add(error);
 
     const err = error as ErrorLike;
@@ -74,6 +76,9 @@ export function isNetworkError(error: unknown, seen = new Set<unknown>()): boole
 
     return isNetworkError(err.cause, seen);
 }
+
+/** The SDK's own timeout option does not cover an endpoint that stays silent. */
+const RPC_TIMEOUT_MS = 20_000;
 
 const RPC_UNREACHABLE_MESSAGE_PATTERN = /RPC endpoint at (https?:\/\/\S+) is unreachable/;
 
@@ -128,7 +133,7 @@ function wrapServerWithUnreachableDetection(server: rpc.Server, url: string): rp
                 try {
                     const result: unknown = Reflect.apply(value, target, args);
                     if (result instanceof Promise) {
-                        return result.catch((error: unknown) => {
+                        return withTimeout(result, RPC_TIMEOUT_MS, `RPC endpoint ${url}`).catch((error: unknown) => {
                             throw toRpcError(error);
                         });
                     }
@@ -607,6 +612,7 @@ export class StellarRpcClient {
                 const seq = response?.sequence;
                 if (typeof seq === "number" && seq > 0) return seq;
             } catch (error) {
+                if (error instanceof RpcUnreachableError) throw error;
                 logger.debug("getLatestLedger failed, falling back to getHealth", error);
             }
         }

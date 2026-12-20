@@ -32,6 +32,7 @@
     "test": "vitest run",
     "mutation-test": "npx stryker run",
     "test:e2e": "vitest run tests/e2e",
+    "test:e2e:network": "node -e \"process.env.SOROKEEP_E2E_NETWORK='1'; require('child_process').execSync('npx vitest run tests/e2e/real-network.test.ts', { stdio: 'inherit' })\"",
     "test:watch": "vitest",
     "docs:api": "typedoc --out docs-api src/lib.ts"
   },

@@ -347,3 +347,7 @@ export class InMemorySorobanSandbox {
 export function fundedSandboxKeypair(): Keypair {
     return Keypair.random();
 }
+
+## Real network test
+
+`npm run test:e2e:network` takes one contract through its whole life (watch, alert, extend, upgrade, expire, restore) on a private Stellar network in Docker, with nothing mocked. Entries there expire within a minute. It needs Docker and about 2.2 GB for the image, takes two to three minutes, and is skipped by `npm test`.

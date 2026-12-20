@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- An RPC endpoint, alert channel or Vault server that accepts a connection but never answers is given up on after 20 to 30 seconds. One such request stopped the daemon for good, with no error
 - `guard --predictive` extends early as documented, and `status` predicts when an entry reaches its threshold. Neither ever did anything
 - `budget status` shows small amounts instead of rounding them to 0.00
 - `sorokeep check` looks at the network instead of the last saved reading. It passed when a contract had never been checked, had no entries, or `--fail-under` was not a number
