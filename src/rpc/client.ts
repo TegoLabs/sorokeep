@@ -13,7 +13,9 @@ import {
     Asset,
 } from "@stellar/stellar-sdk";
 import chalk from "chalk";
+import { NoAnswerError, withTimeout } from "../utils/timeout.js";
 import { getLogger } from "../logging/index.js";
+import { loadConfig } from "../utils/config.js";
 // CostSummary removed — no longer exported from costs.js
 
 // ── Local helper types to replace `any` casts ──────────────────────────────
@@ -64,6 +66,7 @@ const NETWORK_ERROR_MESSAGE_PATTERNS = [
 /** Detects whether an error (or its cause chain) looks like a network-level failure. */
 export function isNetworkError(error: unknown, seen = new Set<unknown>()): boolean {
     if (!error || typeof error !== "object" || seen.has(error)) return false;
+    if (error instanceof NoAnswerError) return true;
     seen.add(error);
 
     const err = error as ErrorLike;
@@ -74,6 +77,9 @@ export function isNetworkError(error: unknown, seen = new Set<unknown>()): boole
 
     return isNetworkError(err.cause, seen);
 }
+
+/** The SDK's own timeout option does not cover an endpoint that stays silent. */
+const RPC_TIMEOUT_MS = 20_000;
 
 const RPC_UNREACHABLE_MESSAGE_PATTERN = /RPC endpoint at (https?:\/\/\S+) is unreachable/;
 
@@ -128,7 +134,7 @@ function wrapServerWithUnreachableDetection(server: rpc.Server, url: string): rp
                 try {
                     const result: unknown = Reflect.apply(value, target, args);
                     if (result instanceof Promise) {
-                        return result.catch((error: unknown) => {
+                        return withTimeout(result, RPC_TIMEOUT_MS, `RPC endpoint ${url}`).catch((error: unknown) => {
                             throw toRpcError(error);
                         });
                     }
@@ -174,7 +180,7 @@ interface SendTransactionErrorResult {
  * intentionally — `extractResourceCosts` expects a raw base64 string. */
 interface GetTransactionRawFields {
     resultMetaXdr?: string;
-    feeCharged?: string | number;
+    resultXdr?: xdr.TransactionResult | string;
     ledger?: number;
     latestLedger?: number;
 }
@@ -238,6 +244,8 @@ export interface SorokeepLedgerEntryResult {
     liveUntilLedgerSeq: number;
     lastModifiedLedgerSeq: number;
     remainingTTL: number;
+    /** Hash of the code a contract runs. Only set by getEntryTTLs, on contract instances that run WASM. */
+    wasmHash?: string | null;
 }
 
 export interface ContractInstanceResult extends SorokeepLedgerEntryResult {
@@ -355,8 +363,36 @@ export interface SubmitTransactionResult {
     cpuInstructions?: number;
     memoryBytes?: number;
     minResourceFee?: number;
-    /** Actual fee charged in stroops, parsed from the transaction result. */
+    /** Actual fee charged in stroops, parsed from the transaction result. Failed transactions are charged too. */
     feeCharged?: number;
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
+    /** With outcomeUnknown: the most it can have been charged, in stroops. */
+    estimatedFee?: number;
+}
+
+/** Read the charged fee from a transaction result, which is the only place the RPC reports it. */
+function parseFeeCharged(resultXdr: xdr.TransactionResult | string | undefined): number | undefined {
+    if (!resultXdr) return undefined;
+    try {
+        const result = typeof resultXdr === "string"
+            ? xdr.TransactionResult.fromXDR(resultXdr, "base64")
+            : resultXdr;
+        return Number(result.feeCharged().toString());
+    } catch (error) {
+        logger.warn("Could not read the charged fee from the transaction result", error);
+        return undefined;
+    }
+}
+
+/** Last check before signing: the fee may have risen since the caller's own estimate. */
+function assertFeeWithinLimit(feeStroops: string, maxFeeStroops: number | undefined): void {
+    // Written as !(fee <= max) so an unreadable fee (NaN) is refused, not let through.
+    if (maxFeeStroops !== undefined && !(Number(feeStroops) <= maxFeeStroops)) {
+        throw new Error(
+            `Transaction fee (${feeStroops} stroops) exceeds the allowed maximum (${maxFeeStroops} stroops); not submitted`,
+        );
+    }
 }
 
 export function extractResourceCosts(resultMetaXdrBase64: string): { cpuInstructions: number, memoryBytes: number } | null {
@@ -417,6 +453,44 @@ function isFailoverEligible(error: unknown): boolean {
     return isNetworkError(error);
 }
 
+/**
+ * Whether a server answered that it refused a transaction. Any other failure may
+ * come after it was accepted. That includes a failed connection: the SDK does
+ * not say whether it was refused or dropped halfway.
+ */
+function wasRefused(error: unknown, seen = new Set<unknown>()): boolean {
+    if (!error || typeof error !== "object" || seen.has(error)) return false;
+    seen.add(error);
+
+    const { code, response, cause } = error as { code?: unknown; response?: { status?: number }; cause?: unknown };
+    // A JSON-RPC error. -32603 is an internal error, which can follow acceptance.
+    if (typeof code === "number" && code < 0) return code !== -32603;
+    const status = response?.status;
+    if (status !== undefined) return status >= 400 && status < 500 && status !== 408;
+
+    return wasRefused(cause, seen);
+}
+
+/** Hash of the WASM a contract instance runs, or undefined for any other ledger entry. */
+function instanceWasmHash(entry: rpc.Api.LedgerEntryResult): string | undefined {
+    try {
+        if (entry.val.switch().name !== "contractData") return undefined;
+        const value = entry.val.contractData().val();
+        if (value.switch().name !== "scvContractInstance") return undefined;
+        const executable = value.instance().executable();
+        return executable.switch().name === "contractExecutableWasm"
+            ? executable.wasmHash().toString("hex")
+            : undefined;
+    } catch (error) {
+        // Its TTL is still readable, and that must not be lost over this.
+        logger.warn("Could not read which code a contract runs", error);
+        return undefined;
+    }
+}
+
+/** The RPC refuses getLedgerEntries requests with more keys than this. */
+const MAX_LEDGER_KEYS_PER_REQUEST = 200;
+
 export class StellarRpcClient {
     private readonly network: string;
     private readonly endpoints: RpcEndpoint[];
@@ -450,11 +524,13 @@ export class StellarRpcClient {
         } else if (typeof customUrl === "string" && customUrl.length > 0) {
             urls = customUrl.split(",").map((u) => u.trim()).filter(Boolean);
         } else {
-            const defaultUrl = RPC_URLS[network];
+            // The configured endpoint belongs to the configured network only.
+            const config = loadConfig();
+            const defaultUrl = (config.network === network && config.rpcUrl) || RPC_URLS[network];
             if (!defaultUrl) {
                 throw new Error(`Unknown network "${network}". Use "testnet", "mainnet", or provide a custom URL.`);
             }
-            urls = [defaultUrl];
+            urls = defaultUrl.split(",").map((u) => u.trim()).filter(Boolean);
         }
         if (urls.length === 0) {
             throw new Error("No RPC URLs provided.");
@@ -538,6 +614,9 @@ export class StellarRpcClient {
                     throw error;
                 }
                 this.markEndpointFailed(endpoint, error);
+                // Another server would answer that the sequence number is used,
+                // and the caller would then build and pay for a second transaction.
+                if (methodName === "sendTransaction" && !wasRefused(error)) throw error;
             }
         }
 
@@ -559,6 +638,7 @@ export class StellarRpcClient {
                 const seq = response?.sequence;
                 if (typeof seq === "number" && seq > 0) return seq;
             } catch (error) {
+                if (error instanceof RpcUnreachableError) throw error;
                 logger.debug("getLatestLedger failed, falling back to getHealth", error);
             }
         }
@@ -673,14 +753,26 @@ export class StellarRpcClient {
             xdr.LedgerKey.fromXDR(xdrStr, "base64")
         );
 
-        const response = await this.server.getLedgerEntries(...keys);
-        const latestLedger = response.latestLedger;
+        // Answer with the caller's own spelling of each key: callers look entries
+        // up by string, and a mismatch would read as an entry that is gone.
+        const requested = new Map(keys.map((key, i) => [key.toXDR("base64"), entryKeyXdrs[i]!]));
 
-        const entries = (response.entries ?? []).map((entry) => {
+        let latestLedger = 0;
+        const found: rpc.Api.LedgerEntryResult[] = [];
+        for (let i = 0; i === 0 || i < keys.length; i += MAX_LEDGER_KEYS_PER_REQUEST) {
+            const response = await this.server.getLedgerEntries(...keys.slice(i, i + MAX_LEDGER_KEYS_PER_REQUEST));
+            latestLedger = response.latestLedger;
+            found.push(...(response.entries ?? []));
+        }
+
+        const entries = found.map((entry) => {
             const liveUntilLedgerSeq = entry.liveUntilLedgerSeq ?? 0;
             const lastModifiedLedgerSeq = entry.lastModifiedLedgerSeq ?? 0;
+            const keyXdr = entry.key.toXDR("base64");
+            const wasmHash = instanceWasmHash(entry);
             return {
-                entryKeyXdr: entry.key.toXDR("base64"),
+                ...(wasmHash && { wasmHash }),
+                entryKeyXdr: requested.get(keyXdr) ?? keyXdr,
                 latestLedger,
                 liveUntilLedgerSeq,
                 lastModifiedLedgerSeq,
@@ -887,6 +979,7 @@ export class StellarRpcClient {
         entryKeyXdrs: string[],
         extendToLedgers: number,
         secretKey: string,
+        maxFeeStroops?: number,
     ): Promise<SubmitTransactionResult> {
         const passphrase = await this.getNetworkPassphrase();
         const keypair = Keypair.fromSecret(secretKey);
@@ -910,8 +1003,9 @@ export class StellarRpcClient {
         assertSimulationSuccess(sim);
 
         const prepared = rpc.assembleTransaction(tx, sim).build();
+        assertFeeWithinLimit(prepared.fee, maxFeeStroops);
         prepared.sign(keypair);
-        const sendResult = await this.server.sendTransaction(prepared);
+        const sendResult = await this.sendSigned(prepared);
 
         if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
@@ -922,13 +1016,14 @@ export class StellarRpcClient {
                     return { success: false, txHash: "", ledger: 0, cpuInsns: 0, memBytes: 0, error: retrySim.error ?? "Simulation failed on retry" };
                 }
                 const retryPrepared = rpc.assembleTransaction(retryTx, retrySim).build();
+                assertFeeWithinLimit(retryPrepared.fee, maxFeeStroops);
                 retryPrepared.sign(keypair);
-                const retrySendResult = await this.server.sendTransaction(retryPrepared);
+                const retrySendResult = await this.sendSigned(retryPrepared);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
                 }
-                const txResult = await this.pollTransaction(retrySendResult.hash);
+                const txResult = await this.pollTransaction(retrySendResult.hash, undefined, undefined, retryPrepared);
                 return txResult.success ? this.addResourcesToSuccess(txResult, retrySim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
             }
             const diagnostics = (sendResult as SendTransactionErrorResult).errorResult ?? (sendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
@@ -942,7 +1037,7 @@ export class StellarRpcClient {
             };
         }
 
-        const txResult = await this.pollTransaction(sendResult.hash);
+        const txResult = await this.pollTransaction(sendResult.hash, undefined, undefined, prepared);
         return txResult.success ? this.addResourcesToSuccess(txResult, sim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
     }
 
@@ -961,6 +1056,7 @@ export class StellarRpcClient {
         extendToLedgers: number,
         secretKey: string,
         sponsorSecretKey: string,
+        maxFeeStroops?: number,
     ): Promise<SubmitTransactionResult> {
         const passphrase = await this.getNetworkPassphrase();
         const keypair = Keypair.fromSecret(secretKey);
@@ -990,16 +1086,19 @@ export class StellarRpcClient {
             prepared.sign(keypair);
             const feeBump = TransactionBuilder.buildFeeBumpTransaction(
                 sponsorKeypair,
-                (parseInt(prepared.fee, 10) + 10000).toString(),
+                // Inclusion bid per operation. The SDK adds the resource fee itself,
+                // so including prepared.fee here would count it several times.
+                "10000",
                 prepared,
                 passphrase
             );
+            assertFeeWithinLimit(feeBump.fee, maxFeeStroops);
             feeBump.sign(sponsorKeypair);
             return feeBump;
         };
 
         const feeBump = buildAndSignFeeBump(tx, sim);
-        const sendResult = await this.server.sendTransaction(feeBump);
+        const sendResult = await this.sendSigned(feeBump);
 
         if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
@@ -1010,12 +1109,12 @@ export class StellarRpcClient {
                     return { success: false, txHash: "", ledger: 0, cpuInsns: 0, memBytes: 0, error: retrySim.error ?? "Simulation failed on retry" };
                 }
                 const retryFeeBump = buildAndSignFeeBump(retryTx, retrySim);
-                const retrySendResult = await this.server.sendTransaction(retryFeeBump);
+                const retrySendResult = await this.sendSigned(retryFeeBump);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
                 }
-                const txResult = await this.pollTransaction(retrySendResult.hash);
+                const txResult = await this.pollTransaction(retrySendResult.hash, undefined, undefined, retryFeeBump);
                 return txResult.success ? this.addResourcesToSuccess(txResult, retrySim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
             }
             const diagnostics = (sendResult as SendTransactionErrorResult).errorResult ?? (sendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
@@ -1029,7 +1128,7 @@ export class StellarRpcClient {
             };
         }
 
-        const txResult = await this.pollTransaction(sendResult.hash);
+        const txResult = await this.pollTransaction(sendResult.hash, undefined, undefined, feeBump);
         return txResult.success ? this.addResourcesToSuccess(txResult, sim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
     }
 
@@ -1072,7 +1171,8 @@ export class StellarRpcClient {
 
         const prepared = rpc.assembleTransaction(tx, sim).build();
         prepared.sign(keypair);
-        const sendResult = await this.server.sendTransaction(prepared);        if (sendResult.status === "ERROR") {
+        const sendResult = await this.sendSigned(prepared);
+        if (sendResult.status === "ERROR") {
             if (this.isBadSeqError(sendResult)) {
                 logger.warn("Sequence mismatch detected on RestoreFootprint — refreshing account sequence and retrying");
                 const retryTx = await buildTx();
@@ -1082,12 +1182,12 @@ export class StellarRpcClient {
                 }
                 const retryPrepared = rpc.assembleTransaction(retryTx, retrySim).build();
                 retryPrepared.sign(keypair);
-                const retrySendResult = await this.server.sendTransaction(retryPrepared);
+                const retrySendResult = await this.sendSigned(retryPrepared);
                 if (retrySendResult.status === "ERROR") {
                     const diagnostics = (retrySendResult as SendTransactionErrorResult).errorResult ?? (retrySendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
                     return { success: false, txHash: retrySendResult.hash, ledger: 0, cpuInsns: Number((retrySim as SimulateWithCost).cost?.cpuInsns ?? 0), memBytes: Number((retrySim as SimulateWithCost).cost?.memBytes ?? 0), error: `Transaction send error: ${diagnostics || retrySendResult.status}` };
                 }
-                const txResult = await this.pollTransaction(retrySendResult.hash);
+                const txResult = await this.pollTransaction(retrySendResult.hash, undefined, undefined, retryPrepared);
                 return txResult.success ? this.addResourcesToSuccess(txResult, retrySim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
             }
             const diagnostics = (sendResult as SendTransactionErrorResult).errorResult ?? (sendResult as SendTransactionErrorResult).diagnosticEventsXdr ?? "";
@@ -1101,7 +1201,7 @@ export class StellarRpcClient {
             };
         }
 
-        const txResult = await this.pollTransaction(sendResult.hash);
+        const txResult = await this.pollTransaction(sendResult.hash, undefined, undefined, prepared);
         return txResult.success ? this.addResourcesToSuccess(txResult, sim as rpc.Api.SimulateTransactionSuccessResponse) : txResult;
     }
 
@@ -1138,7 +1238,7 @@ export class StellarRpcClient {
         const tx = builder.setTimeout(30).build();
         tx.sign(keypair);
 
-        const sendResult = await this.server.sendTransaction(tx);
+        const sendResult = await this.sendSigned(tx);
 
         if (sendResult.status === "ERROR") {
             const diagnostics = (sendResult as SendTransactionErrorResult).errorResult ?? "";
@@ -1150,9 +1250,36 @@ export class StellarRpcClient {
             };
         }
 
-        return this.pollTransaction(sendResult.hash);
+        return this.pollTransaction(sendResult.hash, undefined, undefined, tx);
     }
 
+
+    /**
+     * Send a signed transaction. Unless the server certainly refused it, a failed
+     * request may still have been accepted, so report it as pending for the
+     * caller to look up, instead of losing track of a fee. TRY_AGAIN_LATER means it was not
+     * accepted, so nothing is charged and waiting for a result is pointless.
+     */
+    private async sendSigned(
+        tx: Parameters<rpc.Server["sendTransaction"]>[0],
+    ): Promise<Pick<rpc.Api.SendTransactionResponse, "status" | "hash"> & SendTransactionErrorResult> {
+        let response;
+        try {
+            response = await this.server.sendTransaction(tx);
+        } catch (error) {
+            const hash = tx.hash().toString("hex");
+            if (wasRefused(error)) {
+                const { message } = error as ErrorLike;
+                return { status: "ERROR", hash, errorResult: `the RPC server refused it: ${message ?? "no reason given"}` };
+            }
+            logger.warn(`Sending ${hash} failed, checking whether it was accepted`, error);
+            return { status: "PENDING", hash };
+        }
+        if (response.status === "TRY_AGAIN_LATER") {
+            return { status: "ERROR", hash: response.hash, errorResult: "the network is busy, try again later" };
+        }
+        return response;
+    }
 
     /**
      * Returns true if the sendTransaction ERROR response indicates a txBadSeq result code.
@@ -1200,13 +1327,30 @@ export class StellarRpcClient {
         });
     }
 
+    /**
+     * Wait for a submitted transaction's result. Given the transaction, it can
+     * also tell that it was never included, because its time limit has passed.
+     */
     private async pollTransaction(
         txHash: string,
-        maxAttempts = 30,
+        maxAttempts = 45,
         intervalMs = 1000,
+        tx?: Transaction | FeeBumpTransaction,
     ): Promise<SubmitTransactionResult> {
+        const timeBounds = tx && ("innerTransaction" in tx ? tx.innerTransaction : tx).timeBounds;
+        const expiresAt = Number(timeBounds?.maxTime ?? 0) || Infinity;
+
         for (let i = 0; i < maxAttempts; i++) {
-            const txResponse = await this.withRateLimit(() => this.server.getTransaction(txHash));
+            let txResponse;
+            try {
+                txResponse = await this.withRateLimit(() => this.server.getTransaction(txHash));
+            } catch (error) {
+                // The transaction is already submitted: giving up here would
+                // lose track of money that may have been spent.
+                logger.warn(`Polling ${txHash} failed, retrying`, error);
+                await new Promise(resolve => setTimeout(resolve, intervalMs));
+                continue;
+            }
 
             if (txResponse.status === "SUCCESS") {
                 const resultMetaXdr = (txResponse as unknown as GetTransactionRawFields).resultMetaXdr;
@@ -1226,8 +1370,7 @@ export class StellarRpcClient {
                     }
                 }
 
-                const rawFee = (txResponse as unknown as GetTransactionRawFields).feeCharged;
-                const feeCharged = rawFee !== undefined ? Number(rawFee) : undefined;
+                const feeCharged = parseFeeCharged((txResponse as unknown as GetTransactionRawFields).resultXdr);
 
                 return {
                     success: true,
@@ -1245,7 +1388,12 @@ export class StellarRpcClient {
                     txHash,
                     ledger: (txResponse as unknown as GetTransactionRawFields).ledger ?? txResponse.latestLedger,
                     error: "Transaction failed on-chain",
+                    feeCharged: parseFeeCharged((txResponse as unknown as GetTransactionRawFields).resultXdr),
                 };
+            }
+
+            if (txResponse.status === "NOT_FOUND" && Number(txResponse.latestLedgerCloseTime) > expiresAt) {
+                return { success: false, txHash, ledger: 0, error: "Transaction expired before it was included; nothing was charged" };
             }
 
             await new Promise(resolve => setTimeout(resolve, intervalMs));
@@ -1256,6 +1404,8 @@ export class StellarRpcClient {
             txHash,
             ledger: 0,
             error: `Transaction polling timed out after ${maxAttempts} attempts`,
+            outcomeUnknown: true,
+            ...(tx && { estimatedFee: Number(tx.fee) }),
         };
     }
 

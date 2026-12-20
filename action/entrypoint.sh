@@ -9,7 +9,7 @@ THRESHOLD="${SOROKEEP_THRESHOLD:-500}"
 RPC_URL="${SOROKEEP_RPC_URL:-}"
 ACTION_PATH="${GITHUB_ACTION_PATH:-.}"
 
-ARGS=("${CONTRACT_ID}" --network "${NETWORK}" --threshold "${THRESHOLD}" --json)
+ARGS=("${CONTRACT_ID}" --network "${NETWORK}" --fail-under "${THRESHOLD}" --json)
 if [ -n "${RPC_URL}" ]; then
     ARGS+=(--rpc-url "${RPC_URL}")
 fi
@@ -35,12 +35,21 @@ try {
 }
 " -- "${CHECK_JSON}" 2>/dev/null || echo "0")
 
+# Why it failed, when that is something other than a low TTL.
+ERROR=$(node -e "
+try {
+    process.stdout.write(String(JSON.parse(process.argv[1]).error ?? ''));
+} catch {
+    process.stdout.write('the check did not run, see the log above');
+}
+" -- "${CHECK_JSON}" 2>/dev/null || true)
+
 if [ "${CHECK_EXIT}" -eq 0 ]; then
     STATUS="passed"
     echo "::notice title=Sorokeep TTL Check::Passed — minimumTTL=${TTL} >= threshold=${THRESHOLD} for contract ${CONTRACT_ID}"
 else
     STATUS="failed"
-    echo "::error title=Sorokeep TTL Check::Failed — minimumTTL=${TTL} < threshold=${THRESHOLD} for contract ${CONTRACT_ID}"
+    echo "::error title=Sorokeep TTL Check::Failed — ${ERROR:+${ERROR}; }minimumTTL=${TTL}, threshold=${THRESHOLD} for contract ${CONTRACT_ID}"
 fi
 
 GITHUB_OUTPUT_FILE="${GITHUB_OUTPUT:-/dev/null}"

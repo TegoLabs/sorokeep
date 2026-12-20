@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import Database from "better-sqlite3";
 import { Migrator } from "./migrator.js";
+import { removeStoredSecrets, reportStoredSecretCleanup } from "./storedSecrets.js";
 import { getLogger } from "../logging/index.js";
 
 const logger = getLogger().child({ component: "Database" });
@@ -105,6 +106,8 @@ export function getDatabase(customPath?: string): Database.Database {
 
     migrateAlertConfigsChannelTypeCheck(db);
     relaxChannelTypeChecks(db);
+
+    reportStoredSecretCleanup(removeStoredSecrets(db));
 
     return db;
 }

@@ -44,8 +44,6 @@ export interface SorokeepConfig {
     rpcUrl?: string;
     /** Default polling interval in seconds for the daemon. */
     pollingIntervalSeconds: number;
-    /** Slack bot token for Slack alert delivery. */
-    slackToken?: string;
     /** Telegram bot token. */
     telegramBotToken?: string;
     /** Directory containing custom Handlebars templates. */
@@ -153,7 +151,6 @@ export function loadConfig(customPath?: string): SorokeepConfig {
             pollingIntervalSeconds: typeof parsed.pollingIntervalSeconds === "number" && parsed.pollingIntervalSeconds > 0
                 ? parsed.pollingIntervalSeconds
                 : DEFAULT_CONFIG.pollingIntervalSeconds,
-            slackToken: parsed.slackToken,
             telegramBotToken: parsed.telegramBotToken,
             templatesPath: parsed.templatesPath,
             monthlyBudgetXlm: typeof parsed.monthlyBudgetXlm === "number" && parsed.monthlyBudgetXlm > 0

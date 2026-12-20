@@ -33,6 +33,7 @@ interface ComposeService {
         condition?: string;
     }>;
     environment?: ComposeEnvironment;
+    env_file?: unknown;
     profiles?: string[];
 }
 
@@ -66,49 +67,8 @@ describe("docker-compose.yaml configuration", () => {
         expect(composeConfig.services).toBeDefined();
     });
 
-    describe("stellar service", () => {
-        it("exists in services", () => {
-            expect(composeConfig.services.stellar).toBeDefined();
-        });
-
-        it("uses the official stellar/quickstart image", () => {
-            const image = composeConfig.services.stellar.image;
-            expect(image).toBeDefined();
-            expect(image).toMatch(/^stellar\/quickstart/);
-        });
-
-        it("uses local sandbox devnet mode with soroban-rpc enabled", () => {
-            const command = composeConfig.services.stellar.command;
-            expect(command).toBeDefined();
-            const cmdStr = Array.isArray(command) ? command.join(" ") : String(command);
-            expect(cmdStr).toMatch(/--local/);
-            expect(cmdStr).toMatch(/--enable-soroban-rpc/);
-        });
-
-        it("exposes ports 8000 and 8001", () => {
-            const ports = composeConfig.services.stellar.ports;
-            expect(ports).toBeDefined();
-            expect(Array.isArray(ports)).toBe(true);
-            const portList = ports.map(String);
-            expect(portList.some((p: string) => p.includes("8000"))).toBe(true);
-            expect(portList.some((p: string) => p.includes("8001"))).toBe(true);
-        });
-
-        it("declares a persistence volume mapping to /opt/stellar", () => {
-            const volumes = composeConfig.services.stellar.volumes;
-            expect(volumes).toBeDefined();
-            expect(Array.isArray(volumes)).toBe(true);
-            const volList = volumes.map(String);
-            expect(volList.some((v: string) => v.includes("/opt/stellar"))).toBe(true);
-        });
-
-        it("configures a healthcheck checking port 8000", () => {
-            const healthcheck = composeConfig.services.stellar.healthcheck;
-            expect(healthcheck).toBeDefined();
-            expect(healthcheck.test).toBeDefined();
-            const testStr = Array.isArray(healthcheck.test) ? healthcheck.test.join(" ") : String(healthcheck.test);
-            expect(testStr).toMatch(/8000/);
-        });
+    it("does not start a private network unless asked to", () => {
+        expect(Object.keys(composeConfig.services)).toEqual(["sorokeep"]);
     });
 
     describe("sorokeep service", () => {
@@ -127,26 +87,23 @@ describe("docker-compose.yaml configuration", () => {
             }
         });
 
-        it("depends on the stellar service to be healthy", () => {
-            const dependsOn = composeConfig.services.sorokeep.depends_on;
-            expect(dependsOn).toBeDefined();
-            if (Array.isArray(dependsOn)) {
-                expect(dependsOn).toContain("stellar");
-            } else {
-                expect(dependsOn.stellar).toBeDefined();
-                expect(dependsOn.stellar.condition).toBe("service_healthy");
-            }
+        it("watches testnet unless told otherwise", () => {
+            expect(composeConfig.services.sorokeep.command).toContain("${SOROKEEP_NETWORK:-testnet}");
         });
 
-        it("maps environment configurations", () => {
-            const env = composeConfig.services.sorokeep.environment;
-            expect(env).toBeDefined();
-            const envKeys = Array.isArray(env) 
-                ? env.map((e: string) => e.split("=")[0]) 
-                : Object.keys(env);
-            expect(envKeys).toContain("SOROKEEP_NETWORK");
-            expect(envKeys).toContain("SOROKEEP_RPC_URL");
-            expect(envKeys).toContain("SOROKEEP_POLLING_INTERVAL");
+        it("has no default RPC URL, which would be wrong for the other network", () => {
+            expect(composeConfig.services.sorokeep.command).toContain("${SOROKEEP_RPC_URL:-}");
+        });
+
+        it("receives keys and alert tokens from .env, if there is one", () => {
+            expect(composeConfig.services.sorokeep.env_file).toEqual([{ path: ".env", required: false }]);
+        });
+
+        it("serves metrics to the other containers only", () => {
+            const command = composeConfig.services.sorokeep.command as string[];
+            expect(command[command.indexOf("--metrics-host") + 1]).toBe("0.0.0.0");
+            expect(command[command.indexOf("--metrics-port") + 1]).toBe("9464");
+            expect(composeConfig.services.sorokeep.ports).toBeUndefined();
         });
 
         it("runs the daemon command with correct arguments", () => {
@@ -169,10 +126,9 @@ describe("docker-compose.yaml configuration", () => {
     });
 
     describe("volumes and networks", () => {
-        it("declares named volumes for stellar and sorokeep", () => {
+        it("declares a named volume for sorokeep", () => {
             expect(composeConfig.volumes).toBeDefined();
             const volumes = Object.keys(composeConfig.volumes);
-            expect(volumes.some((v: string) => v.includes("stellar"))).toBe(true);
             expect(volumes.some((v: string) => v.includes("sorokeep"))).toBe(true);
         });
 

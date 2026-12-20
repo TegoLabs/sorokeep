@@ -3,116 +3,91 @@ import chalk from "chalk";
 import ora from "ora";
 import { getDatabase } from "../db/database.js";
 import { getContract, getEntriesForContract } from "../db/repositories.js";
+import { checkContractTTL } from "../core/check.js";
 import {
     classifyTTL,
     statusIndicator,
     formatTimeToCloseLedger,
     formatContractID,
+    printOutput,
     validateContractId,
 } from "../utils/formatting.js";
+
+interface CheckOptions {
+    failUnder: string;
+    force?: boolean;
+    network?: string;
+    rpcUrl?: string;
+    json?: boolean;
+}
 
 export function registerCheckCommand(program: Command): void {
     program
         .command("check <contractId>")
-        .description("Check TTL health for a watched contract (CI-friendly, can be forced)")
-        .option("--force", "Bypass CI TTL failures and exit 0")
-        .requiredOption(
-            "--fail-under <ledgers>",
-            "Exit with code 1 if any entry TTL is below this many ledgers",
-            parseInt,
-        )
-        .action((contractId: string, options: { failUnder: number; force?: boolean }) => {
+        .description("Check a contract's TTLs on the network now, and fail if any is too low (for CI)")
+        .requiredOption("--fail-under <ledgers>", "Exit with code 1 if any entry TTL is below this many ledgers")
+        .option("--network <network>", "Network to check (default: the watched contract's network, or testnet)")
+        .option("-r, --rpc-url <url>", "Custom RPC URL")
+        .option("--force", "Report the result but always exit 0")
+        .option("--json", "Output machine-readable JSON")
+        .action(async (contractId: string, options: CheckOptions) => {
+            // Anything that stops the check from happening is a failure: a CI
+            // gate that passes when it could not look is worse than none.
+            const refuse = (message: string): void => {
+                if (options.json) {
+                    printOutput({ contractId, passed: false, minimumTTL: 0, entries: [], error: message }, true);
+                } else {
+                    console.error(chalk.red(message));
+                }
+                process.exitCode = 1;
+            };
+
             const validation = validateContractId(contractId);
-            if (!validation.valid) {
-                console.error(chalk.red(`Invalid contract ID: ${validation.reason}`));
-                process.exit(1);
+            if (!validation.valid) return refuse(`Invalid contract ID: ${validation.reason}`);
+
+            const failUnder = Number(options.failUnder);
+            if (!/^\d+$/.test(options.failUnder) || !Number.isSafeInteger(failUnder)) {
+                return refuse(`--fail-under must be a whole number of ledgers, got "${options.failUnder}"`);
+            }
+
+            const db = getDatabase();
+            const contract = getContract(db, contractId);
+            const network = options.network ?? contract?.network ?? "testnet";
+            // Storage entries are only known if the contract is watched on this network.
+            const storageKeys = contract?.network === network
+                ? getEntriesForContract(db, contractId)
+                    .filter((entry) => entry.entry_type !== "instance" && entry.entry_type !== "wasm")
+                : [];
+            const labels = new Map(storageKeys.map((entry) => [entry.entry_key_xdr, entry.label]));
+
+            const displayName = contract?.name ?? formatContractID(contractId);
+            const spinner = options.json ? undefined : ora(`Checking ${displayName} on ${network}...`).start();
+            const result = await checkContractTTL(contractId, network, failUnder, options.rpcUrl, [...labels.keys()]);
+
+            if (options.json) {
+                printOutput(result, true);
+            } else {
+                if (result.passed) spinner?.succeed(chalk.green("All TTLs are safe."));
+                else spinner?.fail(chalk.red(result.error ? `TTL check failed: ${result.error}` : "TTL health check failed"));
+
+                for (const entry of result.entries) {
+                    const label =
+                        entry.entryType === "instance" ? "Instance"
+                        : entry.entryType === "wasm" ? "WASM Code"
+                        : labels.get(entry.entryKeyXdr) ?? "Storage entry";
+                    const verdict = entry.remainingTTL < failUnder ? chalk.red("FAIL") : chalk.green("PASS");
+                    console.log(
+                        `${chalk.bold(label)}  TTL: ${entry.remainingTTL.toLocaleString().padStart(9)} ledgers ` +
+                        `(${formatTimeToCloseLedger(entry.remainingTTL)})  ${statusIndicator(classifyTTL(entry.remainingTTL))}  ${verdict}`,
+                    );
+                }
+            }
+
+            if (result.passed) return;
+            if (options.force) {
+                console.error("WARNING: CI checks bypassed with --force");
                 return;
             }
-
-            let spinner: ReturnType<typeof ora> | undefined;
-
-            try {
-                const db = getDatabase();
-                const contract = getContract(db, contractId);
-
-                if (!contract) {
-                    console.log(chalk.red(`Contract ${formatContractID(contractId)} is not registered.`));
-                    console.log(chalk.dim("Run 'sorokeep watch <contractId>' first."));
-                    process.exit(1);
-                    return;
-                }
-
-                const displayName = contract.name ?? formatContractID(contractId);
-                spinner = ora(`Checking TTL health for ${displayName}...`).start();
-
-                const entries = getEntriesForContract(db, contractId);
-                const lastChecked = contract.last_checked_ledger;
-
-                if (entries.length === 0 || lastChecked == null) {
-                    spinner.succeed(chalk.green("All TTLs are safe."));
-                    process.exit(0);
-                    return;
-                }
-
-                let hasFailure = false;
-                const outputLines: string[] = [];
-
-                for (let i = 0; i < entries.length; i++) {
-                    const entry = entries[i];
-                    if (!entry) continue;
-                    spinner.text = `Checking entry ${i + 1} of ${entries.length} for ${displayName}...`;
-                    if (entry.live_until_ledger == null) continue;
-
-                    const remainingTTL = entry.live_until_ledger - lastChecked;
-                    const label =
-                        entry.entry_type === "instance"
-                            ? "Instance"
-                            : entry.entry_type === "wasm"
-                              ? "WASM Code"
-                              : entry.label ?? entry.entry_type;
-                    const timeStr = formatTimeToCloseLedger(remainingTTL);
-                    const status = classifyTTL(remainingTTL);
-
-                    if (remainingTTL < options.failUnder) {
-                        hasFailure = true;
-                        outputLines.push(
-                            `${chalk.bold(label)}  TTL: ${remainingTTL.toLocaleString().padStart(9)} ledgers (${timeStr})  ${statusIndicator(status)}  ${chalk.red("FAIL")}`,
-                        );
-                    } else {
-                        outputLines.push(
-                            `${chalk.bold(label)}  TTL: ${remainingTTL.toLocaleString().padStart(9)} ledgers (${timeStr})  ${statusIndicator(status)}  ${chalk.green("PASS")}`,
-                        );
-                    }
-                }
-
-                if (hasFailure) {
-                    spinner.fail(chalk.red("TTL health check failed"));
-                    for (const line of outputLines) {
-                        console.log(line);
-                    }
-                    if (options.force) {
-                        console.log("WARNING: CI checks bypassed with --force");
-                        process.exit(0);
-                    } else {
-                        process.exit(1);
-                    }
-                } else {
-                    spinner.succeed(chalk.green("All TTLs are safe."));
-                    for (const line of outputLines) {
-                        console.log(line);
-                    }
-                    process.exit(0);
-                }
-            } catch (error: unknown) {
-                if (error instanceof Error && error.message === "process.exit called") {
-                    throw error;
-                }
-                if (spinner?.isSpinning) {
-                    spinner.fail(chalk.red(`TTL check failed: ${error instanceof Error ? error.message : String(error)}`));
-                }
-                const msg = error instanceof Error ? error.message : String(error);
-                console.error(chalk.red(`Error: ${msg}`));
-                process.exit(1);
-            }
+            process.exitCode = 1;
         });
 }

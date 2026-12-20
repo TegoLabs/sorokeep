@@ -1,7 +1,14 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { StellarRpcClient, extractResourceCosts, executeWithRetry, RpcUnreachableError, isNetworkError, handleRpcUnreachableError } from "../../src/rpc/client";
-import { Contract, xdr, Keypair } from "@stellar/stellar-sdk";
+import { Contract, xdr, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+
+/** The shape a real RPC returns: the charged fee exists only inside resultXdr. */
+const resultXdr = (feeCharged: string) => new xdr.TransactionResult({
+    feeCharged: xdr.Int64.fromString(feeCharged),
+    result: xdr.TransactionResultResult.txSuccess([]),
+    ext: new xdr.TransactionResultExt(0),
+});
 
 vi.mock("@stellar/stellar-sdk", async () =>  {
     const actualModule = await vi.importActual<any>("@stellar/stellar-sdk");
@@ -112,7 +119,7 @@ vi.mock("@stellar/stellar-sdk", async () =>  {
         async getTransaction(hash: string) {
             if (hash === "missing") return { status: "NOT_FOUND" };
             if (hash === "failed") return { status: "FAILED", resultXdr: "mock-failed-xdr" };
-            return { status: "SUCCESS", resultMetaXdr: "mock-result-meta-xdr", feeCharged: 1234 };
+            return { status: "SUCCESS", resultMetaXdr: "mock-result-meta-xdr", resultXdr: resultXdr("1234") };
         }
 
         async getAccount(publicKey: string) {
@@ -141,7 +148,7 @@ vi.mock("@stellar/stellar-sdk", async () =>  {
         rpc: {
             ...moduleRPC,
             Server: MockRPCServer,
-            assembleTransaction: vi.fn(() => ({ build: () => ({ sign: vi.fn() }) })),
+            assembleTransaction: vi.fn(() => ({ build: () => ({ fee: "5100", sign: vi.fn() }) })),
             Api: {
                 ...moduleRPC.Api,
                 isSimulationError: vi.fn((sim: any) => !!sim.error)
@@ -408,6 +415,61 @@ describe("StellarRpcClient", () => {
         });
     });
 
+    describe("fees", () => {
+        const secretKey = Keypair.random().secret();
+        const entryKey = new Contract("CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC").getFootprint().toXDR("base64");
+
+        it("reports the fee of a transaction that failed on-chain", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            client["server"].getTransaction = vi.fn().mockResolvedValue({
+                status: "FAILED", resultXdr: resultXdr("6865").toXDR("base64"),
+            });
+            expect(await client["pollTransaction"]("tx")).toMatchObject({ success: false, feeCharged: 6865 });
+        });
+
+        it("keeps polling through RPC errors once a transaction is submitted", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            client["server"].getTransaction = vi.fn()
+                .mockRejectedValueOnce(new Error("socket hang up"))
+                .mockResolvedValue({ status: "SUCCESS", resultXdr: resultXdr("500") });
+            expect(await client["pollTransaction"]("tx", 3, 1)).toMatchObject({ success: true, feeCharged: 500 });
+        });
+
+        it("flags the outcome as unknown when the result never arrives", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            client["server"].getTransaction = vi.fn().mockRejectedValue(new Error("down"));
+            expect(await client["pollTransaction"]("tx", 2, 1)).toMatchObject({ success: false, outcomeUnknown: true });
+        });
+
+        it("does not submit when the prepared fee is above the limit", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            const send = vi.spyOn(client["server"], "sendTransaction");
+            await expect(client.submitExtension([entryKey], 1000, secretKey, 1)).rejects.toThrow(/not submitted/);
+            vi.spyOn(TransactionBuilder, "buildFeeBumpTransaction").mockReturnValueOnce({ fee: "15100", sign: vi.fn() } as any);
+            await expect(client.submitExtensionWithFeeBump([entryKey], 1000, secretKey, secretKey, 1)).rejects.toThrow(/not submitted/);
+            expect(send).not.toHaveBeenCalled();
+        });
+
+        it("looks a transaction up when the connection drops while sending it", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            vi.spyOn(client["server"], "sendTransaction").mockRejectedValue(new Error("socket hang up"));
+            const tx = { hash: () => Buffer.from("ab", "hex") } as any;
+
+            expect(await client["sendSigned"](tx)).toEqual({ status: "PENDING", hash: "ab" });
+        });
+
+        it("does not wait for, or count, a transaction the network was too busy to accept", async () => {
+            const client = new StellarRpcClient("testnet", "https://testnet.stellar.org");
+            vi.spyOn(client["server"], "sendTransaction").mockResolvedValue({ status: "TRY_AGAIN_LATER", hash: "ab" } as any);
+            const poll = client["server"].getTransaction = vi.fn();
+
+            const result = await client.submitExtension([entryKey], 1000, secretKey);
+            expect(result).toMatchObject({ success: false, error: expect.stringContaining("try again later") });
+            expect(result.outcomeUnknown).toBeUndefined();
+            expect(poll).not.toHaveBeenCalled();
+        });
+    });
+
     describe("RPC failover and circuit breaker (#496)", () => {
         it("accepts multiple RPC URLs as a comma-separated string", () => {
             const multiClient = new StellarRpcClient("testnet", "https://timeout.com,https://healthy.com");
@@ -647,7 +709,7 @@ describe("StellarRpcClient", () => {
             mockClient["server"].getTransaction = vi.fn().mockResolvedValue({
                 status: "SUCCESS",
                 resultMetaXdr: "mock-result-meta-xdr",
-                // no feeCharged field
+                // no resultXdr field
             });
             mockClient["server"].getAccount = vi.fn().mockResolvedValue(
                 new (await import("@stellar/stellar-sdk")).Account(

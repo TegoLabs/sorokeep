@@ -63,7 +63,6 @@ Settings are stored in `~/.sorokeep/config.yaml`.
 | `network` | string | The Stellar network to use (`testnet` or `mainnet`) | `testnet` |
 | `rpcUrl` | string | Override the default network RPC URL | — |
 | `pollingIntervalSeconds` | number | Interval for the daemon in seconds | `300` |
-| `slackToken` | string | Slack Bot User OAuth Token (`xoxb-...`) | — |
 
 **Example `~/.sorokeep/config.yaml`:**
 
@@ -71,7 +70,6 @@ Settings are stored in `~/.sorokeep/config.yaml`.
 network: mainnet
 rpcUrl: https://soroban-rpc.stellar.org
 pollingIntervalSeconds: 600
-slackToken: xoxb-your-slack-token
 ```
 
 ### Environment Variables
@@ -80,7 +78,6 @@ Environment variables take precedence over the configuration file.
 
 | Variable | Description |
 |----------|-------------|
-| `SOROKEEP_SLACK_TOKEN` | Slack Bot User OAuth Token |
 | `STELLAR_SECRET_KEY` | A Stellar secret key (often used with `sorokeep guard --keypair-env STELLAR_SECRET_KEY`) |
 
 ---
@@ -118,7 +115,7 @@ sorokeep status <contract-id>
 
 ### `sorokeep check <contract-id>`
 
-Check TTL health for a watched contract. Designed for CI/CD environments.
+Check a contract's TTLs on the network right now, for CI pipelines. The contract does not need to be watched first; if it is, its tracked storage entries are checked as well. Exits with code 1 if any TTL is too low, an entry is missing or expired, or the check could not be made.
 
 ```bash
 sorokeep check <contract-id> [options]
@@ -126,8 +123,11 @@ sorokeep check <contract-id> [options]
 
 | Option | Description |
 |--------|-------------|
-| `--force` | Bypass CI TTL failures and exit with code 0 |
 | `--fail-under <ledgers>` | **(Required)** Exit with code 1 if any entry TTL is below this many ledgers |
+| `--network <network>` | Network to check (default: the watched contract's network, or `testnet`) |
+| `-r, --rpc-url <url>` | Custom Stellar RPC endpoint |
+| `--force` | Report the result but always exit 0 |
+| `--json` | Machine-readable output |
 
 ---
 
@@ -144,6 +144,8 @@ sorokeep daemon [options]
 | `--network <network>` | Stellar network to monitor (`testnet` or `mainnet`) | `testnet` |
 | `--interval <ms>` | Polling interval in milliseconds (min: 10,000) | `300000` |
 | `-r, --rpc-url <url>` | Custom Stellar RPC endpoint | Network default |
+| `--metrics-port <port>` | Serve Prometheus metrics on this port | Off |
+| `--metrics-host <address>` | Address the metrics server listens on (`0.0.0.0` inside a container) | `127.0.0.1` |
 | `--log-format <format>` | Log output format: `pretty` or `json` | `pretty` |
 
 ---
@@ -165,14 +167,11 @@ sorokeep alerts add [options]
 | `--contract <id>` | **(Required)** The contract ID to alert on |
 | `--type <type>` | **(Required)** Notification channel: `webhook`, `slack`, `discord`, `telegram`, or `pagerduty` |
 | `--url <url>` | Webhook URL (required for `webhook` or `discord`) |
-| `--channel <channel>` | Slack or Telegram channel name/ID (required for `slack` or `telegram`) |
+| `--channel <channel>` | Slack incoming webhook URL, or Telegram chat ID (required for `slack` or `telegram`) |
 | `--routing-key <key>` | PagerDuty integration key (required for `pagerduty`) |
 | `--secret <secret>` | HMAC secret for webhook signing (auto-generated if omitted for webhooks) |
 | `--threshold <ledgers>` | TTL threshold in number of ledgers (for TTL-based alerts) |
-| `--cpu-limit <instructions>`| CPU instruction limit for resource alerts (default: 100,000,000) |
-| `--mem-limit <bytes>` | Memory byte limit for resource alerts (default: 50,000,000) |
 
-**Note:** You must specify either `--threshold` (for TTL alerts) or `--cpu-limit`/`--mem-limit` (for resource alerts). You cannot mix them.
 
 #### `alerts list`
 
@@ -224,7 +223,7 @@ sorokeep guard <contract-id> [options]
 |--------|-------------|---------|
 | `--target-ttl <ledgers>` | Target TTL in ledgers after extension | `100000` |
 | `--threshold <ledgers>` | Extend when TTL drops below this many ledgers | `20000` |
-| `--keypair <secret>` | Stellar secret key (for one-time extension) | — |
+| `--keypair <secret>` | Stellar secret key (for one-time extension; never stored) | — |
 | `--keypair-env <var>` | Environment variable containing the secret key | — |
 | `--auto-extend` | Enable auto-extension (requires `--keypair-env` for the daemon) | — |
 | `--dry-run` | Simulate the extension without submitting a transaction | — |
@@ -370,7 +369,6 @@ WorkingDirectory=/home/<your-user>/sorokeep
 ExecStart=/usr/local/bin/sorokeep daemon --network mainnet --log-format json
 Restart=always
 Environment=STELLAR_SECRET_KEY=S...
-Environment=SOROKEEP_SLACK_TOKEN=xoxb-...
 
 [Install]
 WantedBy=multi-user.target

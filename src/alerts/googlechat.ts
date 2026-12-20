@@ -1,3 +1,4 @@
+import { ttlAlertTitle } from "./types.js";
 import type { AlertEvent } from "./types.js";
 import { getLogger } from "../logging/index.js";
 
@@ -35,7 +36,7 @@ function buildFallbackText(event: AlertEvent): string {
     }
 
     if (event.type === "threshold_crossed") {
-        const status = `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`;
+        const status = ttlAlertTitle(event);
         return (
             `${icon} ${status} — ${contractDisplay} (${event.network}) | ` +
             `Remaining: ${event.threshold.currentRemainingLedgers.toLocaleString()} ledgers ` +

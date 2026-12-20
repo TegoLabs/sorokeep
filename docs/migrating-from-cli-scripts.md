@@ -33,7 +33,7 @@ Use this cheat sheet to map common `soroban-cli` and `stellar-cli` script patter
 | **Restore Archived Entry** | `stellar contract restore --id <CONTRACT_ID>` | `sorokeep restore <CONTRACT_ID> --keypair-env KEYPAIR_SECRET` |
 | **Alert on Low TTL** | Custom monitoring / scraping scripts | `sorokeep alerts add --contract <CONTRACT_ID> --type <webhook\|slack\|telegram\|discord\|pagerduty> --threshold 10000` |
 | **Cost Estimation** | Manual spreadsheet calculations | `sorokeep guard cost-estimate <CONTRACT_ID> --target-ttl 50000,100000,200000` |
-| **Historical Auditing** | Grepping cron logs | `sorokeep history <CONTRACT_ID>` or `sorokeep audit-log` |
+| **Historical Auditing** | Grepping cron logs | `sorokeep costs <CONTRACT_ID>` or `sorokeep audit-log` |
 
 ---
 
@@ -123,6 +123,6 @@ To avoid a TTL gap during migration, follow this checklist before removing legac
 - [ ] **1. Contracts Registered:** Run `sorokeep status <CONTRACT_ID>` and verify that all contract entries (instance, WASM, persistent) are listed with accurate TTL values.
 - [ ] **2. Policy Configured:** Run `sorokeep guard <CONTRACT_ID> --dry-run` to confirm the extension simulation succeeds and keypair resolution works properly.
 - [ ] **3. Daemon Running:** Verify that `sorokeep daemon` is active in your deployment environment and completing check cycles without errors.
-- [ ] **4. Verify First Automated Extension:** Inspect `sorokeep history <CONTRACT_ID>` or daemon logs to observe at least one successful extension executed by Sorokeep.
+- [ ] **4. Verify First Automated Extension:** Inspect `sorokeep costs <CONTRACT_ID>` or daemon logs to observe at least one successful extension executed by Sorokeep.
 - [ ] **5. Disable Legacy Cron:** Once Sorokeep is verified, comment out or remove the legacy cron jobs / shell scripts.
 - [ ] **6. Set Up Failure Alerts:** Confirm that alert channels (Slack, Webhook, Telegram, etc.) are tested using `sorokeep alerts test --id <ALERT_ID>`.

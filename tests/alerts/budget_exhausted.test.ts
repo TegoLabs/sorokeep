@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import Database from "better-sqlite3";
-import fs from "fs";
-import path from "path";
+import type Database from "better-sqlite3";
+import { getDatabaseForTesting } from "../../src/db/database";
 import {
     buildBudgetExhaustedAlertEvent,
     type BudgetExhaustedAlertEvent,
@@ -167,13 +166,9 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
     const currentCycle = new Date().toISOString().slice(0, 7);
 
     beforeEach(() => {
+        process.env.SOROKEEP_TEST_KEY = DUMMY_SECRET;
         // Fresh in-memory DB for every test — same pattern as budget_enforcement.test.ts
-        db = new Database(":memory:");
-        const schema = fs.readFileSync(
-            path.resolve(__dirname, "../../src/db/schema.sql"),
-            "utf8",
-        );
-        db.exec(schema);
+        db = getDatabaseForTesting();
 
         insertContract(db, { id: "CONTRACT1", network: "testnet" });
         upsertExtensionPolicy(db, {
@@ -181,7 +176,7 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
             enabled: true,
             target_ttl_ledgers: 50000,
             extend_when_below_ledgers: 20000,
-            keypair_source: DUMMY_SECRET,
+            keypair_source: "env:SOROKEEP_TEST_KEY",
         });
         upsertEntry(db, {
             contract_id: "CONTRACT1",
@@ -207,7 +202,10 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
         });
 
         await runAutoExtensions(db, "testnet");
+        await runAutoExtensions(db, "testnet");
 
+        // Once, not on every cycle that is still blocked.
+        expect(mockDeliverSingleAlert).toHaveBeenCalledTimes(1);
         expect(mockDeliverSingleAlert).toHaveBeenCalledWith(
             "webhook",
             "https://example.com/hook",
@@ -218,6 +216,17 @@ describe("runAutoExtensions — budget_exhausted alert", () => {
             }),
             null,
         );
+    });
+
+    it("tries again in the next cycle when the alert could not be delivered", async () => {
+        upsertBudget(db, { contract_id: "CONTRACT1", billing_cycle: currentCycle, limit_xlm: 1.0, spent_xlm: 0.8 });
+        insertAlertConfig(db, {
+            contract_id: "CONTRACT1", channel_type: "webhook", channel_target: "https://example.com/hook", threshold_ledgers: 20000,
+        });
+        mockDeliverSingleAlert.mockResolvedValueOnce(false);
+
+        for (let i = 0; i < 3; i++) await runAutoExtensions(db, "testnet");
+        expect(mockDeliverSingleAlert).toHaveBeenCalledTimes(2);
     });
 
     it("does NOT fire a budget_exhausted alert when spend is comfortably within budget", async () => {

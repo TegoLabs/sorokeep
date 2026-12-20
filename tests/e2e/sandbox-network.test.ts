@@ -29,6 +29,7 @@ describe("E2E sandbox network TTL lifecycle", () => {
     it("bootstraps a local sandbox, deploys a test contract, watches it, auto-extends low TTL entries, and verifies recovery", async () => {
         const deployment = sandbox.deployTestContract({ ttlLedgers: 6 });
         const maintenanceKeypair = fundedSandboxKeypair();
+        process.env.SOROKEEP_TEST_KEY = maintenanceKeypair.secret();
 
         const watchResult = await watchContract(db, {
             contractId: deployment.contractId,
@@ -54,7 +55,7 @@ describe("E2E sandbox network TTL lifecycle", () => {
             target_ttl_ledgers: 50,
             extend_when_below_ledgers: 5,
             keypair_public: maintenanceKeypair.publicKey(),
-            keypair_source: maintenanceKeypair.secret(),
+            keypair_source: "env:SOROKEEP_TEST_KEY",
         });
 
         sandbox.advanceLedgers(3);

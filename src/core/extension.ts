@@ -10,17 +10,18 @@ import {
     upsertEntry,
     updateLastCheckedLedger,
     getAverageResourceUsage,
-    getBudget,
     addBudgetSpent,
     countExtensionsInLastHour,
     getAlertConfigsForContract,
+    getAlertConfigTargets,
     getExtensionHistory,
     getEffectivePolicy,
-    getTTLSamples,
     type EntryType,
 
 } from "../db/repositories.js";
 import { ChannelAccountPool } from "./channels.js";
+import { currentBillingCycle, getCycleBudget } from "./budget.js";
+import { describeKeySource } from "../utils/keySource.js";
 import { getLogger } from "../logging/index.js";
 import { formatSecretKey } from "../utils/formatting.js";
 import { VaultResolver } from "./vault.js";
@@ -28,7 +29,7 @@ import { loadConfig } from "../utils/config.js";
 import { buildBudgetExhaustedAlertEvent, buildAlertEvent } from "../alerts/types.js";
 import { deliverSingleAlert } from "../alerts/dispatcher.js";
 import { SimulationCacheManager, computeFootprintHash } from "./simulation_cache.js";
-import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
+import { predictiveLeadLedgers } from "./predictive.js";
 
 const logger = getLogger().child({ component: "Extension" });
 
@@ -94,6 +95,11 @@ export function isRateLimited(
     return count >= limit;
 }
 
+/** Round to the nearest stroop first, so float noise cannot shave one off the limit. */
+function xlmToStroops(xlm: number): number {
+    return Math.floor(Math.round(xlm * 1e9) / 100);
+}
+
 // ─── Public contract ──────────────────────────────────────────────────────────
 
 
@@ -108,6 +114,8 @@ export interface ExtensionResult {
     estimatedFee?: number;
     /** Actual fee charged in stroops (from submitted transaction result). */
     feeCharged?: number;
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
     /** CPU instructions consumed by the transaction. */
 
     cpuInsns?: number;
@@ -151,7 +159,7 @@ export interface PredictiveOptions {
     predictiveCycles?: number;
     /**
      * Approximate ledger interval between daemon cycles.
-     * Defaults to 60 ledgers (~5 minutes at 5 s/ledger).
+     * The daemon passes the value for its polling interval. Defaults to 60.
      */
     ledgersPerCycle?: number;
 }
@@ -170,7 +178,8 @@ export interface RestoreResult {
     minResourceFee?: number;
     /** Fee charged in stroops. */
     feeCharged?: number;
-
+    /** The transaction was submitted but its result was never seen, so it may still have been charged. */
+    outcomeUnknown?: boolean;
 }
 
 export async function simulateExtension(
@@ -188,18 +197,22 @@ export async function simulateExtension(
 
     const client = new StellarRpcClient(contract.network, rpcUrl);
 
-    const footprintHash = computeFootprintHash(entryKeyXdrs);
+    // The fee depends on the target TTL as well as the footprint.
+    const cacheKey = `${computeFootprintHash(entryKeyXdrs)}:${extendToLedgers}`;
     const wasmHash = contract.wasm_hash || "unknown";
 
     let sim;
     try {
         sim = await simulationCache.getSimulation(
-            footprintHash,
+            cacheKey,
             wasmHash,
             contractId,
             async () => {
                 logger.debug(`Cache miss for ${contractId} — running fresh simulation`);
-                return await client.simulateExtension(entryKeyXdrs, extendToLedgers, sourcePublicKey);
+                const fresh = await client.simulateExtension(entryKeyXdrs, extendToLedgers, sourcePublicKey);
+                // Throwing keeps a failed simulation out of the cache.
+                if (fresh.success === false) throw new Error(fresh.error ?? "Simulation failed");
+                return fresh;
             },
         );
     } catch (err: any) {
@@ -232,6 +245,7 @@ export async function extendEntries(
     secretKey: string,
     rpcUrl?: string,
     sponsorSecret?: string,
+    maxFeeStroops?: number,
 ): Promise<ExtensionResult> {
     const contract = getContract(db, contractId);
     if (!contract) {
@@ -258,6 +272,7 @@ export async function extendEntries(
         };
     }
 
+    const feeLimit = maxFeeStroops === undefined ? [] : [maxFeeStroops] as const;
     let txResult;
     try {
         txResult = resolvedSponsorSecret
@@ -266,8 +281,9 @@ export async function extendEntries(
                 extendToLedgers,
                 secretKey,
                 resolvedSponsorSecret,
+                ...feeLimit,
             )
-            : await client.submitExtension(entryKeyXdrs, extendToLedgers, secretKey);
+            : await client.submitExtension(entryKeyXdrs, extendToLedgers, secretKey, ...feeLimit);
     } catch (err: any) {
         logger.warn(`Simulation warning for ${contractId}: ${err.message}`);
         return {
@@ -286,6 +302,9 @@ export async function extendEntries(
             entriesExtended: 0,
             txHash: txResult.txHash || undefined,
             error: txResult.error,
+            feeCharged: txResult.feeCharged,
+            outcomeUnknown: txResult.outcomeUnknown,
+            estimatedFee: txResult.estimatedFee,
         };
     }
 
@@ -307,9 +326,32 @@ export async function extendEntries(
         }
     }
 
-    const freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    let freshTTLs;
+    try {
+        freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    } catch (err: any) {
+        // The extension is already paid for, so it must still be recorded. The
+        // next monitor cycle replaces these expected values with observed ones.
+        logger.warn(`Could not read back TTLs for ${contractId} after extending: ${err.message}`);
+        freshTTLs = {
+            latestLedger: txResult.ledger,
+            entries: entryKeyXdrs.map(entryKeyXdr => ({
+                entryKeyXdr,
+                liveUntilLedgerSeq: txResult.ledger + extendToLedgers,
+                lastModifiedLedgerSeq: txResult.ledger,
+                remainingTTL: extendToLedgers,
+            })),
+        };
+    }
     const entries = getEntriesForContract(db, contractId);
     const entryMap = new Map(entries.map(e => [e.entry_key_xdr, e]));
+
+    // One transaction pays for the whole batch, but history has a row per
+    // entry: split the fee so that summing the rows gives the real total.
+    const recordedEntries = freshTTLs.entries.filter(e => entryMap.has(e.entryKeyXdr)).length;
+    const costPerEntryXlm = txResult.feeCharged !== undefined && recordedEntries > 0
+        ? txResult.feeCharged / 10_000_000 / recordedEntries
+        : null;
 
     const updateDb = db.transaction(() => {
         for (const freshEntry of freshTTLs.entries) {
@@ -326,6 +368,7 @@ export async function extendEntries(
                 old_ttl_ledgers: Math.max(0, oldTTL),
                 new_ttl_ledgers: freshEntry.remainingTTL,
                 tx_hash: txResult.txHash,
+                cost_xlm: costPerEntryXlm,
                 cpu_insns: txResult.cpuInsns,
                 mem_bytes: txResult.memBytes,
                 is_anomaly: isAnomaly,
@@ -364,6 +407,40 @@ export async function extendEntries(
     };
 }
 
+/** Budget alerts sent or being sent, so a blocked contract does not alert every cycle. */
+const budgetAlertsSent = new WeakMap<Database.Database, Set<string>>();
+
+/**
+ * Alert a contract's channels that its budget is used up: once per month and
+ * limit. A channel that could not be reached is tried again next cycle.
+ */
+function notifyBudgetExhausted(
+    db: Database.Database,
+    event: ReturnType<typeof buildBudgetExhaustedAlertEvent>,
+): void {
+    const sent = budgetAlertsSent.get(db) ?? new Set<string>();
+    budgetAlertsSent.set(db, sent);
+
+    for (const cfg of getAlertConfigsForContract(db, event.contractId)) {
+        if (!cfg.enabled) continue;
+        for (const target of [cfg, ...getAlertConfigTargets(db, cfg.id)]) {
+            const key = [event.contractId, event.budget.billingCycle, event.budget.limitXlm, target.channel_type, target.channel_target].join(":");
+            if (sent.has(key)) continue;
+            sent.add(key);
+            deliverSingleAlert(target.channel_type, target.channel_target, event, cfg.webhook_secret)
+                .then((delivered) => {
+                    if (!delivered) sent.delete(key);
+                })
+                .catch((err: unknown) => {
+                    sent.delete(key);
+                    logger.warn(
+                        `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
+                    );
+                });
+        }
+    }
+}
+
 export async function runAutoExtensions(
     db: Database.Database,
     network: string,
@@ -379,7 +456,8 @@ export async function runAutoExtensions(
         extensions: [],
     };
 
-    const contracts = getAllContracts(db).filter(c => c.network === network);
+    // Paused contracts must not spend, matching runMonitorCycle's filter.
+    const contracts = getAllContracts(db).filter(c => c.network === network && c.active === 1);
 
     const eligibleContracts = contracts.filter(c => {
         const p = getExtensionPolicy(db, c.id);
@@ -406,7 +484,8 @@ export async function runAutoExtensions(
         const policy = getExtensionPolicy(db, contract.id)!;
         const entries = getEntriesForContract(db, contract.id);
         const needsExtension = entries.filter(e => {
-            if (!e.live_until_ledger) return false;
+            // Expired and missing entries must be restored first; the monitor alerts on them.
+            if (!e.live_until_ledger || e.missing_since_ledger != null) return false;
             // Per-entry-type policies (issue #491): an override supplies its
             // own extend_when_below_ledgers threshold; entries without an
             // override fall back to the contract-level policy unchanged.
@@ -416,31 +495,16 @@ export async function runAutoExtensions(
             // Reactive path: TTL already below threshold.
             if (remaining >= 0 && remaining < effectivePolicy.extend_when_below_ledgers) return true;
 
-            // Predictive path (opt-in, issue #492): trigger early when the
-            // decay-rate projection crosses the threshold within the next
-            // N daemon cycles, even though the current TTL is still above it.
+            // Predictive path (opt-in, issue #492): extend up to N daemon
+            // cycles before the threshold is reached.
             const cycles = predictiveOpts?.predictiveCycles ?? policy.predictive_cycles ?? 0;
-            if (cycles > 0 && remaining >= effectivePolicy.extend_when_below_ledgers) {
-                const ledgersPerCycle = predictiveOpts?.ledgersPerCycle ?? 60;
-                const horizonLedgers = latestLedger + cycles * ledgersPerCycle;
-
-                const samples = getTTLSamples(db, e.id);
-                const decayRate = computeDecayRate(samples);
-                const projectedCrossing = projectCrossingLedger(
-                    decayRate,
-                    remaining,
-                    effectivePolicy.extend_when_below_ledgers,
-                    latestLedger,
+            const lead = predictiveLeadLedgers(cycles, predictiveOpts?.ledgersPerCycle ?? 60, effectivePolicy);
+            if (lead > 0 && remaining >= 0 && remaining < effectivePolicy.extend_when_below_ledgers + lead) {
+                logger.info(
+                    `Predictive extension triggered for ${e.entry_key_xdr} (contract ${contract.id}): ` +
+                    `${remaining} ledgers left, threshold ${effectivePolicy.extend_when_below_ledgers}`,
                 );
-
-                if (projectedCrossing !== null && projectedCrossing <= horizonLedgers) {
-                    logger.info(
-                        `Predictive extension triggered for ${e.entry_key_xdr} ` +
-                        `(contract ${contract.id}): projected crossing at ledger ${projectedCrossing}, ` +
-                        `horizon ${horizonLedgers}`,
-                    );
-                    return true;
-                }
+                return true;
             }
 
             return false;
@@ -613,7 +677,7 @@ export async function runAutoExtensions(
             );
 
             {
-                const billingCycle = new Date().toISOString().slice(0, 7);
+                const billingCycle = currentBillingCycle();
 
                 // Pool membership takes precedence over the contract's individual
                 // budget (issue #407). Roll the pool over to the current billing
@@ -642,9 +706,11 @@ export async function runAutoExtensions(
                     }
                     return assigned;
                 })();
-                const budget = sharedBudget ? undefined : getBudget(db, contract.id, billingCycle);
+                const budget = sharedBudget ? undefined : getCycleBudget(db, contract.id);
                 let estimatedFeeXlm = 0;
                 let reservedPoolSpend = 0;
+                // Highest fee this transaction may pay, re-checked just before signing.
+                let feeLimitStroops = policy.max_fee_stroops ?? Infinity;
 
                 if (sharedBudget || budget || policy.max_fee_stroops != null) {
                     const { Keypair } = await import("@stellar/stellar-sdk");
@@ -692,17 +758,14 @@ export async function runAutoExtensions(
                                 spentXlm: current.spent_xlm,
                                 estimatedFeeXlm,
                             });
-                            for (const cfg of getAlertConfigsForContract(db, contract.id)) {
-                                deliverSingleAlert(cfg.channel_type, cfg.channel_target, budgetEvent, cfg.webhook_secret)
-                                    .catch((err: unknown) => {
-                                        logger.warn(
-                                            `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
-                                        );
-                                    });
-                            }
+                            notifyBudgetExhausted(db, budgetEvent);
                             throw new Error(`shared budget pool "${sharedBudget.name}" limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${sharedBudget.monthly_limit_xlm - current.spent_xlm} XLM`);
                         }
                         reservedPoolSpend = estimatedFeeXlm;
+                        const { remaining } = db.prepare(`
+                            SELECT monthly_limit_xlm - spent_xlm AS remaining FROM shared_budget_pools WHERE id = ?
+                        `).get(sharedBudget.id) as { remaining: number };
+                        feeLimitStroops = Math.min(feeLimitStroops, xlmToStroops(remaining + reservedPoolSpend));
                     } else if (budget && budget.spent_xlm + estimatedFeeXlm > budget.limit_xlm) {
                         const budgetEvent = buildBudgetExhaustedAlertEvent({
                             contractId: contract.id,
@@ -713,15 +776,10 @@ export async function runAutoExtensions(
                             spentXlm: budget.spent_xlm,
                             estimatedFeeXlm,
                         });
-                        for (const cfg of getAlertConfigsForContract(db, contract.id)) {
-                            deliverSingleAlert(cfg.channel_type, cfg.channel_target, budgetEvent, cfg.webhook_secret)
-                                .catch((err: unknown) => {
-                                    logger.warn(
-                                        `Budget-exhausted alert delivery failed for config ${cfg.id}: ${err instanceof Error ? err.message : String(err)}`,
-                                    );
-                                });
-                        }
+                        notifyBudgetExhausted(db, budgetEvent);
                         throw new Error(`budget limit exceeded. Estimated cost: ${estimatedFeeXlm} XLM, Remaining: ${budget.limit_xlm - budget.spent_xlm} XLM`);
+                    } else if (budget) {
+                        feeLimitStroops = Math.min(feeLimitStroops, xlmToStroops(budget.limit_xlm - budget.spent_xlm));
                     }
                 }
 
@@ -733,23 +791,27 @@ export async function runAutoExtensions(
                     secretKey,
                     rpcUrl,
                     sponsorSecret,
+                    ...(Number.isFinite(feeLimitStroops) ? [feeLimitStroops] : []),
                 );
 
+                // Failed transactions are charged as well. When the charge is not
+                // known, assume the estimate rather than under-count spending.
+                const mayHaveBeenCharged = extResult.success || extResult.outcomeUnknown === true;
+                const spentXlm = extResult.feeCharged !== undefined
+                    ? extResult.feeCharged / 10000000
+                    : mayHaveBeenCharged ? estimatedFeeXlm : 0;
+                if (sharedBudget) {
+                    // Replace the reservation with what was actually spent.
+                    db.prepare(`
+                        UPDATE shared_budget_pools
+                        SET spent_xlm = MAX(0, spent_xlm + ?), updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ? AND billing_cycle = ?
+                    `).run(spentXlm - reservedPoolSpend, sharedBudget.id, billingCycle);
+                } else if (budget) {
+                    addBudgetSpent(db, contract.id, billingCycle, spentXlm);
+                }
+
                 if (extResult.success) {
-                    const actualFeeXlm = extResult.feeCharged !== undefined ? extResult.feeCharged / 10000000 : estimatedFeeXlm;
-
-                    if (sharedBudget && reservedPoolSpend > 0) {
-                        // True up the reservation to the actual charged fee.
-                        db.prepare(`
-                            UPDATE shared_budget_pools
-                            SET spent_xlm = spent_xlm + ?, updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ? AND billing_cycle = ?
-                        `).run(actualFeeXlm - reservedPoolSpend, sharedBudget.id, billingCycle);
-                        reservedPoolSpend = 0;
-                    } else if (budget && estimatedFeeXlm > 0) {
-                        addBudgetSpent(db, contract.id, billingCycle, actualFeeXlm);
-                    }
-
                     if (!extResult.txHash || extResult.ledger == null) {
                         result.errors.push(
                             `Contract ${contract.id}: Extension succeeded but RPC returned no txHash or ledger`,
@@ -767,14 +829,6 @@ export async function runAutoExtensions(
                         });
                     }
                 } else {
-                    if (sharedBudget && reservedPoolSpend > 0) {
-                        // Extension failed after the fee was reserved — give it back.
-                        db.prepare(`
-                            UPDATE shared_budget_pools
-                            SET spent_xlm = MAX(0, spent_xlm - ?), updated_at = CURRENT_TIMESTAMP
-                            WHERE id = ? AND billing_cycle = ?
-                        `).run(reservedPoolSpend, sharedBudget.id, billingCycle);
-                    }
                     result.errors.push(
                         `Contract ${contract.id}: Extension failed — ${extResult.error}`,
                     );
@@ -862,10 +916,31 @@ export async function restoreEntries(
             entriesRestored: 0,
             txHash: txResult.txHash || undefined,
             error: txResult.error,
+            feeCharged: txResult.feeCharged,
+            outcomeUnknown: txResult.outcomeUnknown,
+            estimatedFee: txResult.estimatedFee,
         };
     }
 
-    const freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    const paid = {
+        success: true,
+        contractId,
+        txHash: txResult.txHash,
+        ledger: txResult.ledger,
+        cpuInsns: txResult.cpuInsns,
+        memBytes: txResult.memBytes,
+        minResourceFee: txResult.minResourceFee,
+        feeCharged: txResult.feeCharged,
+    };
+
+    let freshTTLs;
+    try {
+        freshTTLs = await client.getEntryTTLs(entryKeyXdrs);
+    } catch (err: any) {
+        // The restore is already paid for. The next monitor cycle reads the TTLs.
+        logger.warn(`Could not read back TTLs for ${contractId} after restoring: ${err.message}`);
+        return { ...paid, entriesRestored: entryKeyXdrs.length };
+    }
     const entries = getEntriesForContract(db, contractId);
     const entryMap = new Map(entries.map(e => [e.entry_key_xdr, e]));
 
@@ -894,17 +969,7 @@ export async function restoreEntries(
 
     logger.info(`Restore successful for ${contractId}: tx=${txResult.txHash}, entries=${restored}`);
 
-    return {
-        success: true,
-        contractId,
-        entriesRestored: restored,
-        txHash: txResult.txHash,
-        ledger: txResult.ledger,
-        cpuInsns: txResult.cpuInsns,
-        memBytes: txResult.memBytes,
-        minResourceFee: txResult.minResourceFee,
-        feeCharged: txResult.feeCharged,
-    };
+    return { ...paid, entriesRestored: restored };
 }
 
 // ─── Private helpers ──────────────────────────────────────────────────────────
@@ -923,7 +988,7 @@ export async function resolveSecretKey(source: string | null): Promise<string | 
         const envVar = source.slice(4);
         const value = process.env[envVar];
         if (!value) {
-            logger.warn(`Environment variable ${envVar} not set`);
+            logger.warn(`Environment variable not set for key source ${describeKeySource(source)}`);
             return null;
         }
         return value;
@@ -963,6 +1028,6 @@ export async function resolveSecretKey(source: string | null): Promise<string | 
         return source;
     }
 
-    logger.warn(`Unknown keypair_source format: ${formatSecretKey(source)}`);
+    logger.warn(`Unknown keypair_source format: ${describeKeySource(source)}`);
     return null;
 }

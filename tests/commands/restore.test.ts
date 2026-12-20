@@ -24,6 +24,9 @@ vi.mock("ora", () => ({
 vi.mock("../../src/db/database");
 vi.mock("../../src/db/repositories");
 vi.mock("../../src/core/extension");
+vi.mock("../../src/core/budget", () => ({
+    trackSpend: (_db: unknown, _contractId: string, operation: () => unknown) => operation(),
+}));
 
 describe("Restore Command CLI", () => {
     let program: Command;

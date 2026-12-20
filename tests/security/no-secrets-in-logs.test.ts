@@ -128,6 +128,8 @@ const ENTRY_XDR = "instance-key-xdr";
 // A genuine Stellar secret key with a valid checksum (created by the SDK), used
 // as the poisoned value we expect NEVER to leak into any log line.
 const SECRET = Keypair.random().secret();
+const CHANNEL_KEY_SOURCE = "env:SOROKEEP_TEST_CHANNEL_KEY";
+process.env.SOROKEEP_TEST_CHANNEL_KEY = SECRET;
 
 // Full-strength secret-key shape as defined in SECURITY.md.
 const SECRET_KEY_RE = /S[A-Z0-9]{55}/;
@@ -263,18 +265,18 @@ async function runExtensionKeypairPaths(): Promise<void> {
 }
 
 async function runChannelKeypairPaths(): Promise<void> {
-    // A channel account whose keypair_source is the raw secret: acquire() hands
-    // the secret through the pool, and fundChannels() spends the master secret.
+    // A channel account whose key comes from the environment: acquire() hands
+    // the reference through the pool, and fundChannels() spends the master secret.
     const db = makeDb();
     upsertChannelAccount(db, {
         public_key: CHANNEL_PUBKEY,
         network: "testnet",
-        keypair_source: SECRET,
+        keypair_source: CHANNEL_KEY_SOURCE,
     });
 
     const pool = new ChannelAccountPool(db, "testnet");
     const slot = await pool.acquire();
-    expect(slot.keypairSource).toBe(SECRET);
+    expect(slot.keypairSource).toBe(CHANNEL_KEY_SOURCE);
     const resolved = await resolveSecretKey(slot.keypairSource!);
     expect(resolved).toBe(SECRET);
     pool.release(CHANNEL_PUBKEY);
@@ -301,7 +303,7 @@ async function runChannelKeypairPaths(): Promise<void> {
 
 async function runAutoExtensionThroughChannelPool(): Promise<void> {
     // Auto-extension resolving the keypair from a channel account pool whose
-    // keypair_source holds the raw secret (guard --auto-extend + channels).
+    // keypair_source is an env: reference (guard --auto-extend + channels).
     const db = getDatabaseForTesting();
     insertContract(db, {
         id: CONTRACT_ID,
@@ -325,7 +327,7 @@ async function runAutoExtensionThroughChannelPool(): Promise<void> {
     upsertChannelAccount(db, {
         public_key: CHANNEL_PUBKEY,
         network: "testnet",
-        keypair_source: SECRET,
+        keypair_source: CHANNEL_KEY_SOURCE,
     });
     // Required since issue #504's minimum-balance safety check: a channel
     // account with an unknown (never-checked) balance is now skipped rather

@@ -43,7 +43,7 @@ Sorokeep pays for itself quickly if:
 - **Team operations** — Multiple people need visibility into TTL health and costs
 - **Production requirements** — You need reliable alerting, retry logic, and audit trails
 - **Cost sensitivity** — You want to track XLM spend, enforce budgets, and project costs
-- **Complex storage** — Your contract uses many persistent storage entries that need discovery
+- **Complex storage** — Your contract uses many persistent storage entries to keep alive
 - **Incident response** — You need to restore archived entries quickly when things go wrong
 - **Security compliance** — You need proper secret key management and audit logs
 

@@ -1,3 +1,4 @@
+import { ttlAlertTitle } from "./types.js";
 import type { AlertEvent } from "./types.js";
 import { getLogger } from "../logging/index.js";
 import { renderAlertTemplate } from "./templates.js";
@@ -24,7 +25,7 @@ function buildBlocks(event: AlertEvent): SlackBlock[] {
         const resourceType = event.resource.type === "cpu" ? "CPU" : "Memory";
         status = `Resource ${resourceType} ${event.severity === "critical" ? "CRITICAL" : "Warning"}`;
     } else if (event.type === "threshold_crossed") {
-        status = `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`;
+        status = ttlAlertTitle(event);
     } else if (event.type === "state_changed") {
         const diffLabel = event.diff.diffType.charAt(0).toUpperCase() + event.diff.diffType.slice(1);
         status = `State ${diffLabel}`;
@@ -129,7 +130,7 @@ function buildFallbackText(event: AlertEvent): string {
             `Old: ${event.diff.oldValueXdr ?? "(none)"} → New: ${event.diff.newValueXdr ?? "(none)"}` + linkSuffix
         );
     } else if (event.type === "threshold_crossed") {
-        const status = `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`;
+        const status = ttlAlertTitle(event);
         return (
             `${icon} ${status} — ${contractDisplay} (${event.network}) | ` +
             `Remaining: ${event.threshold.currentRemainingLedgers.toLocaleString()} ledgers ` +

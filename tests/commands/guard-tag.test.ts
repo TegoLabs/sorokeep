@@ -131,4 +131,24 @@ describe("Guard Command --tag flag", () => {
         expect(p1?.enabled).toBeFalsy();
         expect(p2?.enabled).toBeFalsy();
     });
+
+    it("refuses --tag without --auto-extend or --disable", async () => {
+        const program = new Command();
+        registerGuardCommand(program);
+
+        await program.parseAsync(["node", "sorokeep", "guard", "--tag", "prod", "--keypair", VALID_TEST_SECRET]);
+
+        expect(mockExit).toHaveBeenCalledWith(1);
+        expect(mockError).toHaveBeenCalledWith(expect.stringContaining("--tag requires --auto-extend or --disable"));
+        expect(getExtensionPolicy(sharedDb, "C1")).toBeUndefined();
+    });
+
+    it("does not store a raw key passed alongside --disable", async () => {
+        const program = new Command();
+        registerGuardCommand(program);
+
+        await program.parseAsync(["node", "sorokeep", "guard", "--tag", "prod", "--disable", "--keypair", VALID_TEST_SECRET]);
+
+        expect(getExtensionPolicy(sharedDb, "C1")).toMatchObject({ enabled: 0, keypair_source: null });
+    });
 });

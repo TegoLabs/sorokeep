@@ -33,6 +33,7 @@ export const registerWatchCommand = (program: Command): void => {
     .option(
       "--storage-keys <keys>",
       "Comma-separated base64 XDR storage keys to watch",
+      (value: string) => value.split(",").map(key => key.trim()).filter(Boolean),
     )
     .option(
       "--no-introspection",
@@ -66,6 +67,8 @@ export const registerWatchCommand = (program: Command): void => {
               rpcUrl: config.rpcUrl,
               storageKeys: config.storageKeys,
               noIntrospection: config.noIntrospection,
+              // Asking to watch must always reach the network, never the 24 h cache.
+              forceRefresh: true,
             });
 
             results.push({
@@ -160,7 +163,9 @@ export const registerWatchCommand = (program: Command): void => {
           name: options.name,
           rpcUrl: options.rpcUrl,
           storageKeys: options.storageKeys,
-          noIntrospection: options.noIntrospection,
+          // Commander stores --no-introspection as `introspection: false`.
+          noIntrospection: options.introspection === false,
+          forceRefresh: true,
         });
         if (!watchResult.success) {
           if (options.json) {
@@ -191,7 +196,8 @@ export const registerWatchCommand = (program: Command): void => {
         const entryCount =
           1 +
           (watchResult.wasm ? 1 : 0) +
-          (options.storageKeys ? options.storageKeys.split(",").length : 0);
+          (options.storageKeys?.length ?? 0) -
+          (watchResult.missingStorageKeys?.length ?? 0);
 
         console.log(
           `\n  Contract: ${chalk.cyan(options.name ?? displayId)} (${chalk.dim(displayId)})`,
@@ -215,6 +221,10 @@ export const registerWatchCommand = (program: Command): void => {
 
         if (watchResult.wasmWarning) {
           console.warn(chalk.yellow(`\n  ⚠ ${watchResult.wasmWarning}`));
+        }
+
+        for (const key of watchResult.missingStorageKeys ?? []) {
+          console.warn(chalk.yellow(`\n  ⚠ Storage key not found on ${options.network}, still watching it: ${key}`));
         }
 
         console.log(

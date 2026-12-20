@@ -42,13 +42,11 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
     "quiet_hours_end",
     "quiet_hours_timezone",
   ],
-  alerts_fired: ["alert_config_id", "contract_entry_id", "delivered", "delivered_at", "retry_count"],
+  alerts_fired: ["alert_config_id", "contract_entry_id", "delivered", "delivered_at", "retry_count", "reason"],
 };
 
 function getRequiredCredentialEnvVar(channelType: string): string | undefined {
   switch (channelType) {
-    case "slack":
-      return "SOROKEEP_SLACK_TOKEN";
     case "telegram":
       return "SOROKEEP_TELEGRAM_BOT_TOKEN";
     default:

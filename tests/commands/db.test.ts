@@ -66,7 +66,7 @@ describe("db command", () => {
     });
 
     it("db import reads a JSON file and restores it", () => {
-        const importSpy = vi.spyOn(backupModule, "importDatabase").mockImplementation(() => {});
+        const importSpy = vi.spyOn(backupModule, "importDatabase").mockReturnValue([]);
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "sorokeep-db-"));
         const filePath = path.join(tempDir, "backup.json");
         fs.writeFileSync(filePath, JSON.stringify({

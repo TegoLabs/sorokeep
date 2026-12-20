@@ -109,7 +109,7 @@ export class VaultResolver {
 
         let res: Response;
         try {
-            res = await fetch(url, { headers });
+            res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             logger.error(`Vault request failed: ${message}`);

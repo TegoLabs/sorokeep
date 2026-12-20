@@ -17,7 +17,8 @@ function formatPercentage(value: number): string {
 
 export function registerResourcesCommand(program: Command): void {
     program
-        .command("resources <contractId>")
+        // Hidden until the daemon records the data this shows.
+        .command("resources <contractId>", { hidden: true })
         .description("Show historical resource usage trends for a contract")
         .option("--period <days>", "Show usage for the last N days", "30")
         .option("--all", "Show all resource usage history")

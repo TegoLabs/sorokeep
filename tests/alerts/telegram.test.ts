@@ -196,6 +196,13 @@ describe("sendTelegramAlert", () => {
             expect(body.text).toMatch(/4[,.]?200|~6h 25m/);
         });
 
+        it("escapes the negative TTL of an expired entry, which Telegram would reject", async () => {
+            mockFetch.mockResolvedValue(makeOkResponse());
+            await sendTelegramAlert(VALID_CHAT_ID, makeAlertEvent({ threshold: { configuredLedgers: 5000, currentRemainingLedgers: -120, approximateTimeRemaining: "Expired" } }));
+            const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+            expect(body.text).toContain("*Remaining TTL:* \\-120 ledgers");
+        });
+
         it("includes the network name in the message", async () => {
             mockFetch.mockResolvedValue(makeOkResponse());
             const event = makeAlertEvent({ network: "mainnet" });

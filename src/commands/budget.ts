@@ -1,8 +1,14 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { getDatabase } from "../db/database.js";
+import { getContract } from "../db/repositories.js";
 import { setContractBudget, getMonthlySpendProgress } from "../core/budget.js";
 import { formatContractID, validateContractId } from "../utils/formatting.js";
+
+/** At least two decimals, but never hides a small amount: extensions cost fractions of an XLM. */
+function formatXlm(amount: number): string {
+    return amount.toFixed(7).replace(/0{1,5}$/, "");
+}
 
 export function registerBudgetCommand(program: Command): void {
     const budgetCmd = program
@@ -19,6 +25,12 @@ export function registerBudgetCommand(program: Command): void {
             if (isNaN(options.limit) || options.limit < 0) {
                 console.log(chalk.red("Invalid limit. Must be a positive number."));
                 process.exit(1);
+            }
+
+            if (!getContract(db, options.contract)) {
+                console.log(chalk.red(`Contract ${formatContractID(options.contract)} not found. Run 'sorokeep watch' first.`));
+                process.exit(1);
+                return;
             }
 
             setContractBudget(db, options.contract, options.limit);
@@ -113,7 +125,7 @@ export function registerBudgetCommand(program: Command): void {
             const bar = chalk.green("█".repeat(filledWidth)) + chalk.dim("░".repeat(emptyWidth));
             
             console.log(`  ${bar} ${percentage.toFixed(1)}%`);
-            console.log(`  ${spend.toFixed(2)} / ${limit.toFixed(2)} XLM spent this month`);
+            console.log(`  ${formatXlm(spend)} / ${formatXlm(limit)} XLM spent this month`);
             console.log();
         });
 }

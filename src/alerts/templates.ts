@@ -1,3 +1,4 @@
+import { ttlAlertDedupKey } from "./types.js";
 import Handlebars from "handlebars";
 import fs from "node:fs";
 import path from "node:path";
@@ -55,8 +56,7 @@ export function getTemplateContext(event: AlertEvent) {
             timestamp: event.timestamp,
         };
     } else if (event.type === "threshold_crossed" || event.type === "alert_resolved") {
-        const entryKey = event.entry.keyXdr || event.entry.type;
-        dedupKey = `sorokeep:${event.network}:${event.contractId}:${entryKey}:${event.threshold.configuredLedgers}`;
+        dedupKey = ttlAlertDedupKey(event);
         customDetails = {
             contractId: event.contractId,
             contractName: event.contractName,
@@ -67,6 +67,7 @@ export function getTemplateContext(event: AlertEvent) {
             currentRemainingLedgers: event.threshold.currentRemainingLedgers,
             configuredLedgers: event.threshold.configuredLedgers,
             approximateTimeRemaining: event.threshold.approximateTimeRemaining,
+            reason: event.reason,
             firedAtLedger: event.firedAtLedger,
             timestamp: event.timestamp,
         };

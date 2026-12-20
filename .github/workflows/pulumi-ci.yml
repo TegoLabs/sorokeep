@@ -15,6 +15,13 @@ jobs:
   pulumi-preview:
     name: Pulumi Preview Dry-Run
     runs-on: ubuntu-latest
+    # A local AWS simulator, so apply can run without an account.
+    services:
+      aws:
+        image: motoserver/moto:5.1.4
+        env:
+          MOTO_IAM_LOAD_MANAGED_POLICIES: "true"
+        ports: ["5000:5000"]
     defaults:
       run:
         working-directory: ./devops/pulumi
@@ -29,20 +36,30 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      # Type-checks the Pulumi program. This replaces a `pulumi preview` step
-      # that could never have passed: it used `pulumi/action-pulumi@v3`, which
-      # does not exist ("Unable to resolve action ... repository not found"),
-      # and even once resolved it ran `preview --stack dev` against
-      # PULUMI_ACCESS_TOKEN: "mock_pulumi_token_for_ci_preview". A preview has
-      # to reach a real backend and read real stack state, so a placeholder
-      # token cannot work. The workflow had been red since at least 6
-      # September.
-      #
-      # A genuine preview needs a PULUMI_ACCESS_TOKEN secret and real cloud
-      # credentials. Until those exist, compiling the program is the strongest
-      # claim this job can honestly make -- it catches the errors that actually
-      # occur here (a typo in a resource property, a bad import, drift between
-      # stack.ts and index.ts) rather than reporting a green tick for a command
-      # that never ran.
       - name: Type-check the Pulumi program
         run: npx tsc --noEmit
+
+      - name: Install Pulumi
+        uses: pulumi/actions@v6
+
+      - name: A new version replaces the server and keeps its data disk
+        env:
+          AWS_ENDPOINT_URL: "http://localhost:5000"
+          AWS_ACCESS_KEY_ID: "x"
+          AWS_SECRET_ACCESS_KEY: "x"
+          PULUMI_CONFIG_PASSPHRASE: "ci"
+        run: |
+          pulumi login --local
+          pulumi stack init ci
+          pulumi config set aws:region us-east-1
+          pulumi config set aws:skipCredentialsValidation true
+          pulumi config set aws:skipRequestingAccountId true
+          pulumi config set amiId ami-12c6146b
+          pulumi up --yes --skip-preview
+          pulumi preview --expect-no-changes
+          server=$(pulumi stack output instanceId) disk=$(pulumi stack output dataVolumeId)
+          pulumi config set sorokeepRef 1111111111111111111111111111111111111111
+          pulumi up --yes --skip-preview
+          [ "$(pulumi stack output instanceId)" != "$server" ]
+          [ "$(pulumi stack output dataVolumeId)" = "$disk" ]
+          pulumi destroy --yes --skip-preview

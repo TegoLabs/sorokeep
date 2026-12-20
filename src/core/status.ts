@@ -1,15 +1,16 @@
 import type Database from "better-sqlite3";
-import { getContract, getEntriesForContract, getExtensionPolicy, getTTLSamples } from "../db/repositories.js";
+import { getContract, getEntriesForContract, getExtensionPolicy } from "../db/repositories.js";
 import type { ContractEntry } from "../db/repositories.js";
 import {
     classifyTTL,
     formatTimeToCloseLedger,
     type TTLStatus,
 } from "../utils/formatting.js";
-import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
+import { projectCrossingLedger } from "./predictive.js";
 import { ledgersToMilliseconds } from "../utils/ledger.js";
 
-export type EntryTTLStatus = TTLStatus | "unknown";
+/** `missing`: the network does not return the entry although its TTL should still be running. */
+export type EntryTTLStatus = TTLStatus | "missing" | "unknown";
 
 export type ContractStatusEntry = {
     label: string;
@@ -63,36 +64,26 @@ function mapEntryStatus(
             liveUntilLedger,
             remainingTTL: null,
             approximateTimeRemaining: null,
-            status: "unknown",
+            status: entry.missing_since_ledger != null ? "missing" : "unknown",
             projectedCrossingLedger: null,
             projectedCrossingAt: null,
         };
     }
 
     const remainingTTL = liveUntilLedger - lastCheckedLedger;
-    const status = classifyTTL(remainingTTL);
+    const status = entry.missing_since_ledger != null && remainingTTL >= 0 ? "missing" : classifyTTL(remainingTTL);
 
-    // Compute projected crossing if a threshold is configured and enough samples exist.
     let projectedCrossingLedger: number | null = null;
     let projectedCrossingAt: string | null = null;
 
-    if (thresholdLedgers !== null) {
-        const samples = getTTLSamples(db, entry.id);
-        const decayRate = computeDecayRate(samples);
-        projectedCrossingLedger = projectCrossingLedger(
-            decayRate,
-            remainingTTL,
-            thresholdLedgers,
-            lastCheckedLedger,
-        );
-
-        if (projectedCrossingLedger !== null) {
-            // Must use the same basis as `approximateTimeRemaining` below, which
-            // goes through formatTimeToCloseLedger. These two fields describe the
-            // same moment and previously disagreed by 10%.
-            const deltaMs = ledgersToMilliseconds(projectedCrossingLedger - lastCheckedLedger);
-            projectedCrossingAt = new Date(Date.now() + deltaMs).toISOString();
-        }
+    // Below the threshold there is nothing left to predict.
+    if (thresholdLedgers !== null && remainingTTL >= thresholdLedgers) {
+        projectedCrossingLedger = projectCrossingLedger(liveUntilLedger, thresholdLedgers);
+        // Must use the same basis as `approximateTimeRemaining` below, which
+        // goes through formatTimeToCloseLedger. These two fields describe the
+        // same moment and previously disagreed by 10%.
+        const deltaMs = ledgersToMilliseconds(projectedCrossingLedger - lastCheckedLedger);
+        projectedCrossingAt = new Date(Date.now() + deltaMs).toISOString();
     }
 
     return {

@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import chalk from "chalk";
 import { randomBytes } from "node:crypto";
 import { getDatabase } from "../db/database.js";
@@ -48,18 +48,19 @@ export function registerAlertsCommand(program: Command): void {
     // ── alerts add ─────────────────────────────────────────────────────
     alerts
         .command("add")
-        .description("Add a new alert configuration (TTL-based or resource-based)")
+        .description("Add a new alert configuration that fires when a TTL drops below a threshold")
         .option("--contract <id>", "The contract ID to alert on (mutually exclusive with --tag)")
         .option("--tag <tag>", "Apply a TTL alert config to all contracts with this tag (mutually exclusive with --contract)")
         .option("--type <type>", "The notification channel type ('webhook', 'slack', 'discord', 'telegram', or 'pagerduty')")
         .option("--url <url>", "Webhook URL (required if --type is webhook or discord)")
-        .option("--channel <channel>", "Slack channel (required if --type is slack)")
+        .option("--channel <channel>", "Slack incoming webhook URL, or a Telegram chat ID (required for those types)")
         .option("--routing-key <key>", "PagerDuty integration key (required if --type is pagerduty)")
         .option("--target <type:target>", "Additional targets (repeatable)", (val, prev: string[]) => prev.concat([val]), [])
         .option("--secret <secret>", "HMAC secret for webhook signing (auto-generated if omitted for webhooks)")
         .option("--threshold <ledgers>", "Threshold in number of ledgers (for TTL-based alerts)", (val) => parseInt(val, 10))
-        .option("--cpu-limit <instructions>", "CPU instruction limit for resource alerts (default: 100,000,000)", (val) => parseInt(val, 10))
-        .option("--mem-limit <bytes>", "Memory byte limit for resource alerts (default: 50,000,000)", (val) => parseInt(val, 10))
+        // Hidden until the daemon measures resource usage: such an alert never fires.
+        .addOption(new Option("--cpu-limit <instructions>", "CPU instruction limit for resource alerts (default: 100,000,000)").argParser((val) => parseInt(val, 10)).hideHelp())
+        .addOption(new Option("--mem-limit <bytes>", "Memory byte limit for resource alerts (default: 50,000,000)").argParser((val) => parseInt(val, 10)).hideHelp())
         .option(
             "--quiet-hours <start-end>",
             "Suppress alerts during a maintenance window. Format: HH:MM-HH:MM (24-hour), e.g. '22:00-06:00'. Requires --timezone.",
@@ -79,6 +80,17 @@ export function registerAlertsCommand(program: Command): void {
             if (contractId && tag) {
                 console.error(chalk.red("Error: --contract and --tag are mutually exclusive."));
                 process.exit(1);
+            }
+
+            const slackTargets = [
+                ...(options.type === "slack" && options.channel ? [options.channel as string] : []),
+                ...(options.target as string[]).filter((t) => t.startsWith("slack:")).map((t) => t.slice("slack:".length)),
+            ];
+            if (slackTargets.some((target) => !target.startsWith("https://"))) {
+                console.error(chalk.red("Error: Slack alerts need an incoming webhook URL (https://hooks.slack.com/services/...), not a channel name."));
+                console.error(chalk.dim("Create one at https://api.slack.com/messaging/webhooks"));
+                process.exit(1);
+                return;
             }
 
             // Determine if this is a TTL alert or resource alert
@@ -314,6 +326,7 @@ export function registerAlertsCommand(program: Command): void {
                     console.log(chalk.yellow("Warning: Additional targets are currently only supported for TTL alerts, not resource alerts."));
                 }
 
+                console.log(chalk.yellow("Warning: sorokeep does not measure resource usage yet, so this alert will not fire."));
                 console.log(
                     chalk.green(
                         `Successfully added alert config: type=${primaryType}, target=${primaryTarget}, CPU=${cpuLimit.toLocaleString()} instr, MEM=${memLimit.toLocaleString()} bytes`

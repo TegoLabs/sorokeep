@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { ttlAlertDedupKey, ttlAlertSummary } from "./types.js";
 import type { AlertEvent } from "./types.js";
 import { getLogger } from "../logging/index.js";
 import { renderAlertTemplate } from "./templates.js";
@@ -25,8 +26,7 @@ function buildDedupKey(event: AlertEvent): string {
     if (event.type === "budget_exhausted") {
         return `sorokeep:${event.network}:${event.contractId}:budget:${event.budget.billingCycle}`;
     }
-    const entryKey = event.entry.keyXdr || event.entry.type;
-    return `sorokeep:${event.network}:${event.contractId}:${entryKey}:${event.threshold.configuredLedgers}`;
+    return ttlAlertDedupKey(event);
 }
 
 function buildSummary(event: AlertEvent): string {
@@ -38,7 +38,7 @@ function buildSummary(event: AlertEvent): string {
     }
 
     if (event.type === "threshold_crossed") {
-        return `Sorokeep alert: ${contractDisplay} has crossed the TTL threshold (${event.threshold.currentRemainingLedgers} ledgers remaining).`;
+        return ttlAlertSummary(event);
     }
 
     if (event.type === "state_changed") {
@@ -50,7 +50,7 @@ function buildSummary(event: AlertEvent): string {
         return event.message;
     }
 
-    return `Sorokeep alert resolved: ${contractDisplay} has recovered above threshold.`;
+    return ttlAlertSummary(event);
 }
 
 function buildCustomDetails(event: AlertEvent): Record<string, unknown> {
@@ -104,6 +104,7 @@ function buildCustomDetails(event: AlertEvent): Record<string, unknown> {
         currentRemainingLedgers: event.threshold.currentRemainingLedgers,
         configuredLedgers: event.threshold.configuredLedgers,
         approximateTimeRemaining: event.threshold.approximateTimeRemaining,
+        reason: event.reason,
         firedAtLedger: event.firedAtLedger,
         timestamp: event.timestamp,
     };

@@ -1,3 +1,4 @@
+import { ttlAlertTitle } from "./types.js";
 import type { AlertEvent, AlertSeverity } from "./types.js";
 import { getLogger } from "../logging/index.js";
 import { renderAlertTemplate } from "./templates.js";
@@ -55,8 +56,7 @@ function buildTitle(event: AlertEvent): string {
         return `${icon} Budget Exhausted — ${contractDisplay}`;
     }
 
-    const level = event.severity === "critical" ? "CRITICAL" : "Warning";
-    return `${icon} TTL ${level} — ${contractDisplay}`;
+    return `${icon} ${ttlAlertTitle({ severity: event.severity, reason: "reason" in event ? event.reason : undefined })} — ${contractDisplay}`;
 }
 
 function buildEmbed(event: AlertEvent): DiscordEmbed {

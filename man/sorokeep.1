@@ -1,4 +1,4 @@
-.TH SOROKEEP 1 "2026-09-06" "sorokeep" "User Commands"
+.TH SOROKEEP 1 "2026-12-20" "sorokeep" "User Commands"
 .SH NAME
 sorokeep - Sorokeep — The missing operations layer for deployed Soroban smart contracts
 .SH SYNOPSIS
@@ -13,7 +13,7 @@ Remove a registered contract and clean up associated logs
 .SH STATUS
 Show TTL and storage health for watched contracts
 .SH CHECK
-Check TTL health for a watched contract (CI-friendly, can be forced)
+Check a contract's TTLs on the network now, and fail if any is too low (for CI)
 .SH DAEMON
 Start the monitoring daemon — polls contracts at a fixed interval
 .SH ALERTS
@@ -22,16 +22,12 @@ Manage alert configurations
 Configure auto-extension policy for a contract, or in bulk via --tag
 .SH COSTS
 Show rent costs and extension history for a contract (or the whole fleet with --fleet)
-.SH RESOURCES
-Show historical resource usage trends for a contract
 .SH RESTORE
 Restore archived entries for a contract
 .SH CHANNELS
 Manage channel accounts for fee bumping and transaction parallelism
 .SH MCP
 Start the Model Context Protocol (MCP) server on stdio transport
-.SH HISTORY
-Show state change history for a contract
 .SH COMPLETION
 Generate or query shell completion suggestions
 .SH INSPECT

@@ -38,12 +38,11 @@ config:
 # committed defaults. All default to "" here — do NOT put real values in
 # values.yaml; pass them at install time instead, e.g.:
 #   helm install sorokeep devops/helm/sorokeep \
-#     --set secrets.slackToken=xoxb-... \
+#     --set secrets.telegramBotToken=... \
 #     --set secrets.feeSponsorSecret=S...
 # or, better, via a separate, untracked -f secrets.yaml / an external
 # secrets manager. See README "Secret handling".
 secrets:
-  slackToken: ""
   telegramBotToken: ""
   feeSponsorSecret: ""
 

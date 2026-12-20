@@ -12,8 +12,6 @@ services:
     envVars:
       - key: SOROKEEP_TELEGRAM_BOT_TOKEN
         sync: false
-      - key: SOROKEEP_SLACK_TOKEN
-        sync: false
       - key: SOROKEEP_SMTP_HOST
         sync: false
       - key: SOROKEEP_SMTP_PORT

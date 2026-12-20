@@ -3,6 +3,7 @@ import chalk from "chalk";
 import ora from "ora";
 import { getDatabase } from "../db/database.js";
 import { getContract, getEntriesForContract } from "../db/repositories.js";
+import { trackSpend } from "../core/budget.js";
 import { restoreEntries } from "../core/extension.js";
 import { formatContractID, printOutput, validateContractId } from "../utils/formatting.js";
 import { getLogger } from "../logging/index.js";
@@ -112,7 +113,7 @@ export function registerRestoreCommand(program: Command): void {
 
                 const displayName = contract.name ?? formatContractID(contractId);
                 if (options.json) {
-                    const result = await restoreEntries(db, contractId, entryKeys, secretKey!);
+                    const result = await trackSpend(db, contractId, () => restoreEntries(db, contractId, entryKeys, secretKey!));
                     printOutput({
                         ...result,
                         contractId,
@@ -126,7 +127,7 @@ export function registerRestoreCommand(program: Command): void {
                 }
                 spinner = ora(`Restoring ${entryKeys.length} entries for ${displayName}...`).start();
 
-                const result = await restoreEntries(db, contractId, entryKeys, secretKey!);
+                const result = await trackSpend(db, contractId, () => restoreEntries(db, contractId, entryKeys, secretKey!));
 
                 if (result.success) {
                     spinner.succeed(chalk.green(`Restored ${result.entriesRestored} entries for ${displayName}`));

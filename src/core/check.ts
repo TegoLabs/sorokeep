@@ -5,7 +5,7 @@ const logger = getLogger().child({ component: "CheckCommand" });
 
 export interface CheckEntry {
     entryKeyXdr: string;
-    entryType: "instance" | "wasm";
+    entryType: "instance" | "wasm" | "storage";
     liveUntilLedger: number;
     remainingTTL: number;
 }
@@ -25,7 +25,8 @@ export interface CheckResult {
  * One-shot, stateless TTL check for a Soroban contract.
  *
  * Queries the Stellar RPC directly — no local DB required.
- * Checks both the contract instance and its WASM code entry (when present).
+ * Checks the contract instance, its WASM code entry (when present) and any given
+ * storage entries. An entry the network does not return fails the check.
  * Returns `passed: true` when minimumTTL >= threshold.
  */
 export async function checkContractTTL(
@@ -33,6 +34,7 @@ export async function checkContractTTL(
     network: string,
     threshold: number,
     rpcUrl?: string,
+    storageKeys: string[] = [],
 ): Promise<CheckResult> {
     const client = new StellarRpcClient(network, rpcUrl);
     const entries: CheckEntry[] = [];
@@ -79,6 +81,31 @@ export async function checkContractTTL(
                     passed: false,
                     entries,
                     error: `WASM code entry (hash: ${instanceEntry.wasmHash.substring(0, 10)}...) not found`,
+                };
+            }
+        }
+
+        if (storageKeys.length > 0) {
+            const { entries: found } = await client.getEntryTTLs(storageKeys);
+            for (const entry of found) {
+                entries.push({
+                    entryKeyXdr: entry.entryKeyXdr,
+                    entryType: "storage",
+                    liveUntilLedger: entry.liveUntilLedgerSeq,
+                    remainingTTL: entry.remainingTTL,
+                });
+            }
+            const missing = storageKeys.length - found.length;
+            if (missing > 0) {
+                return {
+                    contractId,
+                    network,
+                    threshold,
+                    latestLedger: instanceEntry.latestLedger,
+                    minimumTTL: 0,
+                    passed: false,
+                    entries,
+                    error: `${missing} watched storage entr${missing === 1 ? "y" : "ies"} not found`,
                 };
             }
         }

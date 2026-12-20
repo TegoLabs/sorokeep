@@ -56,7 +56,7 @@ describe("CLI completion", () => {
   it("renders the fish completion script with fish-specific completion entries", () => {
     const script = renderFishCompletionScript();
     expect(script).toContain("complete -c sorokeep");
-    expect(script).toContain("watch status check daemon alerts guard costs resources restore channels completion");
+    expect(script).toContain("watch status check daemon alerts guard costs restore channels completion");
   });
 
   it("prints the fish completion script when --script fish is used", () => {

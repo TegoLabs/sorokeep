@@ -60,3 +60,75 @@ jobs:
       run: node scripts/bundle-size.mjs
       env:
         BUNDLE_SIZE_THRESHOLD: '10'
+
+  # Runs the published Action against the testnet XLM contract, so a change that
+  # breaks it for users fails here first. Needs testnet to be up.
+  github-action:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+
+    - name: TTL above the threshold must pass
+      id: healthy
+      uses: ./
+      with:
+        contract-id: CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC
+        threshold: '1'
+
+    - name: TTL below the threshold must fail
+      id: low
+      continue-on-error: true
+      uses: ./
+      with:
+        contract-id: CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC
+        threshold: '999999999'
+
+    - name: Verify both results
+      env:
+        HEALTHY: ${{ steps.healthy.outputs.status }} ${{ steps.healthy.outputs.ttl }}
+        LOW: ${{ steps.low.outcome }} ${{ steps.low.outputs.status }} ${{ steps.low.outputs.ttl }}
+      run: |
+        echo "healthy: $HEALTHY / low: $LOW"
+        [[ "$HEALTHY" =~ ^passed\ [1-9][0-9]*$ ]]
+        [[ "$LOW" =~ ^failure\ failed\ [1-9][0-9]*$ ]]
+
+  # Watch, alert, extend, upgrade, expire and restore on a private Stellar
+  # network in Docker. Uses no public network.
+  real-network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+
+    - name: Use Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22.x
+        cache: 'npm'
+
+    - name: Clean Install Dependencies
+      run: npm ci
+
+    - name: Download the Stellar network image
+      run: docker pull stellar/quickstart:testing
+
+    - name: Run the contract life test
+      run: npm run test:e2e:network
+
+  # Runs what users deploy: the compose setups, and the setup script of the
+  # Terraform and Pulumi server on clean Ubuntu.
+  deployments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [compose, cloud-server]
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v7
+
+    - name: Deploy and check
+      run: bash tests/deploy/${{ matrix.setup }}.sh

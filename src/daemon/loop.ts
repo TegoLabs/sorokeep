@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { runMonitorCycle, type MonitorCycleResult } from "../core/monitor.js";
+import { ledgersPerInterval } from "../core/predictive.js";
 import { deliverPendingAlerts } from "../alerts/dispatcher.js";
 import { vacuumDatabase } from "../db/database.js";
 import { aggregateDailyCostSnapshots, getAllContracts, getDigestConfigs, getGroupsForContract } from "../db/repositories.js";
@@ -42,6 +43,8 @@ export interface DaemonOptions {
     onCycle?: (result: MonitorCycleResult | null, error?: Error) => void;
     /** If set, start a Prometheus /metrics HTTP server on this port. Off by default. */
     metricsPort?: number;
+    /** Address the metrics server listens on (default 127.0.0.1). */
+    metricsHost?: string;
 }
 
 // ─── Module-level state ───────────────────────────────────────────────────────
@@ -96,19 +99,20 @@ export async function startDaemon(
         try {
             const readyzRpcClient = new StellarRpcClient(network, rpcUrl);
             const allowedIps = loadConfig().allowedIps;
-            createMetricsServer(options.metricsPort, db, readyzRpcClient, allowedIps);
-            logger().info(`Metrics server listening on http://127.0.0.1:${options.metricsPort}/metrics`);
+            createMetricsServer(options.metricsPort, db, readyzRpcClient, allowedIps, options.metricsHost);
+            logger().info(`Metrics server listening on http://${options.metricsHost ?? "127.0.0.1"}:${options.metricsPort}/metrics`);
         } catch (err: unknown) {
             logger().error("Failed to start metrics server", err);
         }
     }
 
     // Run the initial cycle immediately.
-    await executeCycle(db, network, rpcUrl, options?.feeSponsorSecret, onCycle);
+    const ledgersPerCycle = ledgersPerInterval(effectiveIntervalMs);
+    await executeCycle(db, network, rpcUrl, options?.feeSponsorSecret, ledgersPerCycle, onCycle);
 
     // Schedule repeating cycles.
     intervalHandle = setInterval(() => {
-        void scheduledTick(db, network, rpcUrl, options?.feeSponsorSecret, onCycle);
+        void scheduledTick(db, network, rpcUrl, options?.feeSponsorSecret, ledgersPerCycle, onCycle);
     }, effectiveIntervalMs);
 }
 
@@ -150,6 +154,7 @@ async function executeCycle(
     network: string,
     rpcUrl: string | undefined,
     feeSponsorSecret: string | undefined,
+    ledgersPerCycle: number,
     onCycle: DaemonOptions["onCycle"],
 ): Promise<void> {
     cycleInFlight = true;
@@ -168,7 +173,7 @@ async function executeCycle(
         const monitorSpan = startChildSpan("Monitor");
         let result: MonitorCycleResult;
         try {
-            result = await runMonitorCycle(db, network, rpcUrl, feeSponsorSecret);
+            result = await runMonitorCycle(db, network, rpcUrl, feeSponsorSecret, { ledgersPerCycle });
         } catch (monitorErr) {
             endSpan(monitorSpan, monitorErr);
             throw monitorErr;
@@ -231,6 +236,7 @@ async function scheduledTick(
     network: string,
     rpcUrl: string | undefined,
     feeSponsorSecret: string | undefined,
+    ledgersPerCycle: number,
     onCycle: DaemonOptions["onCycle"],
 ): Promise<void> {
     if (cycleInFlight) {
@@ -241,7 +247,7 @@ async function scheduledTick(
 
     await runScheduledVacuum(db);
     await runScheduledDigest(db, network);
-    await executeCycle(db, network, rpcUrl, feeSponsorSecret, onCycle);
+    await executeCycle(db, network, rpcUrl, feeSponsorSecret, ledgersPerCycle, onCycle);
 }
 
 async function runScheduledVacuum(db: Database.Database): Promise<void> {

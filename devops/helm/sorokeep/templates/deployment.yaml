@@ -26,9 +26,8 @@ spec:
       securityContext:
         fsGroup: {{ .Values.podSecurityContext.fsGroup }}
       # The application only reads a single ~/.sorokeep/config.yaml file
-      # with no include/merge mechanism, and several sensitive fields
-      # (slackToken, feeSponsorSecret) have no environment-variable
-      # fallback — they can only arrive via that one file. This init
+      # with no include/merge mechanism, and feeSponsorSecret has no
+      # environment-variable fallback — it can only arrive via that file. This init
       # container merges the ConfigMap's non-sensitive fragment with any
       # non-empty Secret-provided fields into the final config.yaml,
       # written directly onto the PVC the main container also mounts.
@@ -42,9 +41,6 @@ spec:
             - |
               set -eu
               cp /config-src/config.yaml /data/config.yaml
-              if [ -s /secret-src/slackToken ]; then
-                printf 'slackToken: "%s"\n' "$(cat /secret-src/slackToken)" >> /data/config.yaml
-              fi
               if [ -s /secret-src/telegramBotToken ]; then
                 printf 'telegramBotToken: "%s"\n' "$(cat /secret-src/telegramBotToken)" >> /data/config.yaml
               fi

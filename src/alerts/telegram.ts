@@ -1,3 +1,4 @@
+import { ttlAlertTitle } from "./types.js";
 import type { AlertEvent } from "./types.js";
 import { loadConfig } from "../utils/config.js";
 import { getLogger } from "../logging/index.js";
@@ -102,7 +103,7 @@ function buildMessage(event: AlertEvent): string {
     }
 
     const status = event.type === "threshold_crossed"
-        ? `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`
+        ? ttlAlertTitle(event)
         : "Alert Resolved";
 
     const entryLabel = event.entry.label ?? event.entry.type;
@@ -112,8 +113,8 @@ function buildMessage(event: AlertEvent): string {
         ``,
         `*Entry:* ${escapeMarkdown(entryLabel)}`,
         `*Network:* ${escapeMarkdown(event.network)}`,
-        `*Remaining TTL:* ${event.threshold.currentRemainingLedgers.toLocaleString()} ledgers \\(${escapeMarkdown(event.threshold.approximateTimeRemaining)}\\)`,
-        `*Threshold:* ${event.threshold.configuredLedgers.toLocaleString()} ledgers`,
+        `*Remaining TTL:* ${escapeMarkdown(event.threshold.currentRemainingLedgers.toLocaleString())} ledgers \\(${escapeMarkdown(event.threshold.approximateTimeRemaining)}\\)`,
+        `*Threshold:* ${escapeMarkdown(event.threshold.configuredLedgers.toLocaleString())} ledgers`,
         ``,
         `_Severity: ${escapeMarkdown(event.severity)} \\| Contract: ${escapeMarkdown(event.contractId)}_`,
         ...(expertLine ? [expertLine] : []),

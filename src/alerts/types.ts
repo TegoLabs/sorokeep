@@ -3,8 +3,19 @@ import { formatTimeToCloseLedger } from "../utils/formatting.js";
 export type AlertSeverity = "critical" | "warning" | "info";
 export type AlertEventType = "threshold_crossed" | "alert_resolved" | "resource_alert" | "state_changed" | "budget_exhausted";
 
+/**
+ * Why a TTL alert fired:
+ * - `low_ttl`   remaining TTL is below the configured threshold
+ * - `expired`   TTL ran out; the entry is archived, or deleted if temporary
+ * - `missing`   the network does not return the entry although its TTL should still be running
+ * - `unchecked` the entry could not be checked, so its state is unknown
+ */
+export type TTLAlertReason = "low_ttl" | "expired" | "missing" | "unchecked";
+
 export interface TTLAlertEvent {
     type: "threshold_crossed" | "alert_resolved";
+    /** Why it fired. On a resolution, what has been resolved. */
+    reason: TTLAlertReason;
     severity: AlertSeverity;
     contractId: string;
     contractName: string | null;
@@ -114,8 +125,61 @@ export function computeResourceSeverity(usagePercent: number): AlertSeverity {
     return "info";
 }
 
+/** Short title for a TTL alert, shared by every channel. */
+export function ttlAlertTitle(event: { severity: AlertSeverity; reason?: TTLAlertReason }): string {
+    switch (event.reason) {
+        case "expired": return "TTL EXPIRED";
+        case "missing": return "Entry NOT FOUND";
+        case "unchecked": return "TTL NOT CHECKED";
+        default: return `TTL ${event.severity === "critical" ? "CRITICAL" : "Warning"}`;
+    }
+}
+
+/** One-sentence description of a TTL alert, for channels that show only a summary. */
+export function ttlAlertSummary(event: TTLAlertEvent): string {
+    const contract = event.contractName ?? event.contractId;
+    const entry = event.entry.label ?? event.entry.type;
+    if (event.type === "alert_resolved") {
+        return event.reason === "unchecked"
+            ? `Sorokeep alert resolved: ${contract} is being checked again.`
+            : `Sorokeep alert resolved: ${contract} has recovered above threshold.`;
+    }
+    switch (event.reason) {
+        case "expired": return `Sorokeep alert: ${contract} entry "${entry}" has expired.`;
+        case "missing": return `Sorokeep alert: ${contract} entry "${entry}" was not found on the network.`;
+        case "unchecked": return `Sorokeep alert: ${contract} could not be checked, so its TTLs are unknown.`;
+        default: return `Sorokeep alert: ${contract} has crossed the TTL threshold (${event.threshold.currentRemainingLedgers} ledgers remaining).`;
+    }
+}
+
+/** The reasons whose alerts share one incident, and so one ttlAlertDedupKey. */
+export function reasonsSharingIncident(reason: TTLAlertReason): TTLAlertReason[] {
+    return reason === "unchecked" ? ["unchecked"] : ["low_ttl", "expired", "missing"];
+}
+
+/**
+ * Identity of a TTL alert, so an incident tool updates one incident. Monitoring
+ * outages get their own: they recover independently of the TTL.
+ */
+export function ttlAlertDedupKey(event: TTLAlertEvent): string {
+    const entryKey = event.entry.keyXdr || event.entry.type;
+    const suffix = event.reason === "unchecked" ? ":unchecked" : "";
+    return `sorokeep:${event.network}:${event.contractId}:${entryKey}:${event.threshold.configuredLedgers}${suffix}`;
+}
+
+function describeTimeRemaining(reason: TTLAlertReason, entryType: string, remainingTTL: number): string {
+    switch (reason) {
+        case "expired": return entryType === "temporary" ? "Expired and deleted" : "Expired, restore needed";
+        case "missing": return "Not found on the network";
+        case "unchecked": return "Unknown, the last check failed";
+        default: return formatTimeToCloseLedger(remainingTTL);
+    }
+}
+
 export function buildAlertEvent(opts: {
     type: "threshold_crossed" | "alert_resolved";
+    /** Defaults to `low_ttl`. */
+    reason?: TTLAlertReason;
     contractId: string;
     contractName: string | null;
     network: string;
@@ -126,9 +190,14 @@ export function buildAlertEvent(opts: {
     remainingTTL: number;
     firedAtLedger: number;
 }): TTLAlertEvent {
+    const reason = opts.reason ?? "low_ttl";
+    const isResolution = opts.type === "alert_resolved";
     return {
         type: opts.type,
-        severity: computeSeverity(opts.remainingTTL, opts.configuredLedgers, opts.type === "alert_resolved"),
+        reason,
+        severity: reason === "low_ttl" || isResolution
+            ? computeSeverity(opts.remainingTTL, opts.configuredLedgers, isResolution)
+            : "critical",
         contractId: opts.contractId,
         contractName: opts.contractName,
         network: opts.network,
@@ -140,7 +209,9 @@ export function buildAlertEvent(opts: {
         threshold: {
             configuredLedgers: opts.configuredLedgers,
             currentRemainingLedgers: opts.remainingTTL,
-            approximateTimeRemaining: formatTimeToCloseLedger(opts.remainingTTL),
+            approximateTimeRemaining: isResolution
+                ? formatTimeToCloseLedger(opts.remainingTTL)
+                : describeTimeRemaining(reason, opts.entryType, opts.remainingTTL),
         },
         firedAtLedger: opts.firedAtLedger,
         timestamp: new Date().toISOString(),

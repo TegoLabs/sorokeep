@@ -6,6 +6,7 @@ import type { AlertChannel, AlertEvent } from "../../src/alerts/types.js";
 function makeThresholdCrossedEvent(): AlertEvent {
     return {
         type: "threshold_crossed",
+    reason: "low_ttl",
         severity: "warning",
         contractId: "CDEF1234ABCD5678",
         contractName: "my-contract",
@@ -28,6 +29,7 @@ function makeThresholdCrossedEvent(): AlertEvent {
 function makeAlertResolvedEvent(): AlertEvent {
     return {
         type: "alert_resolved",
+    reason: "low_ttl",
         severity: "info",
         contractId: "CDEF1234ABCD5678",
         contractName: "my-contract",

@@ -77,17 +77,16 @@ see "Exactly one instance".
 ## Secret handling
 
 The application (`src/utils/config.ts`) loads exactly one file,
-`~/.sorokeep/config.yaml`, with no include/merge mechanism, and several
-fields — `slackToken`, `feeSponsorSecret` — have **no environment
-variable fallback**: they can only reach the app through that one file.
+`~/.sorokeep/config.yaml`, with no include/merge mechanism, and
+`feeSponsorSecret` has **no environment variable fallback**: it can only
+reach the app through that one file.
 Kubernetes can't merge a ConfigMap and a Secret into one mounted file on
 its own, so this chart uses a small `merge-config` init container
 (`busybox`) to do it:
 
 1. The **ConfigMap** (`templates/configmap.yaml`) holds a non-sensitive
    `config.yaml` fragment (`network`, `pollingIntervalSeconds`, etc).
-2. The **Secret** (`templates/secret.yaml`) holds `slackToken`,
-   `telegramBotToken`, and `feeSponsorSecret`, each as its own key,
+2. The **Secret** (`templates/secret.yaml`) holds `telegramBotToken` and `feeSponsorSecret`, each as its own key,
    defaulting to `""`.
 3. On every pod start, the init container copies the ConfigMap's
    fragment onto the PVC as `config.yaml`, then appends any Secret key
@@ -99,7 +98,7 @@ defaults are always `""`). Supply them at install/upgrade time instead:
 
 ```bash
 helm upgrade --install sorokeep devops/helm/sorokeep \
-  --set secrets.slackToken=xoxb-... \
+  --set secrets.telegramBotToken=... \
   --set secrets.feeSponsorSecret=SBBBB...
 ```
 
@@ -190,7 +189,8 @@ Repository inspection (see the issue's inspection phase) confirmed:
 * **`/healthz` does not exist anywhere in the application.**
 * **`/readyz` exists** (`src/observability/server.ts`) but is opt-in
   (only started when `--metrics-port` is passed — this chart does not
-  pass it) and binds to `127.0.0.1` only, which an `httpGet` Kubernetes
+  pass it) and listens on `127.0.0.1` unless
+  `--metrics-host` is passed too, which an `httpGet` Kubernetes
   probe (executed by the kubelet against the pod IP, outside the
   container's own network namespace) cannot reach.
 

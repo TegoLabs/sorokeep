@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import type { TTLAlertReason } from "../alerts/types.js";
+import { assertStorableKeySource } from "../utils/keySource.js";
 
 export interface Contract {
     id: string;
@@ -25,6 +27,8 @@ export interface ContractEntry {
     discovery_source: "deterministic" | "manual" | "instance_scan" | "footprint" | "introspection";
     first_seen_at: Date;
     last_checked_at: Date | null;
+    /** Ledger at which the network stopped returning this entry; null while it is live. */
+    missing_since_ledger: number | null;
 }
 
 export interface ExtensionPolicy {
@@ -320,7 +324,8 @@ export function upsertEntry(db: Database.Database, entry: {
     ON CONFLICT(contract_id, entry_key_xdr) DO UPDATE SET
       live_until_ledger = @live_until_ledger,
       last_modified_ledger = @last_modified_ledger,
-      last_checked_at = datetime('now')
+      last_checked_at = datetime('now'),
+      missing_since_ledger = NULL
   `).run({
     contract_id: entry.contract_id,
     entry_key_xdr: entry.entry_key_xdr,
@@ -330,6 +335,54 @@ export function upsertEntry(db: Database.Database, entry: {
     last_modified_ledger: entry.last_modified_ledger ?? null,
     discovery_source: entry.discovery_source ?? "deterministic",
   });
+}
+
+/**
+ * Point a contract's WASM entry at the code it runs now. Contracts can be
+ * upgraded, and watching the old code would keep paying for it while the code
+ * in use expires unnoticed. History stays attached to the entry.
+ *
+ * Returns true if the tracked entries changed. Contracts watched without their
+ * WASM are left that way.
+ */
+export function followContractWasm(
+  db: Database.Database,
+  contractId: string,
+  wasmHash: string,
+  wasmKeyXdr: string,
+): boolean {
+  return db.transaction(() => {
+    db.prepare("UPDATE contracts SET wasm_hash = ? WHERE id = ?").run(wasmHash, contractId);
+
+    const entries = getEntriesForContract(db, contractId);
+    const stale = entries.filter(e => e.entry_type === "wasm" && e.entry_key_xdr !== wasmKeyXdr);
+    if (stale.length === 0) return false;
+
+    let current = entries.find(e => e.entry_key_xdr === wasmKeyXdr);
+    if (!current) {
+      current = stale.shift()!;
+      db.prepare(`
+        UPDATE contract_entries
+        SET entry_key_xdr = ?, live_until_ledger = NULL, last_modified_ledger = NULL, missing_since_ledger = NULL
+        WHERE id = ?
+      `).run(wasmKeyXdr, current.id);
+    }
+    // Earlier versions added a second entry when an upgraded contract was watched again.
+    for (const { id } of stale) {
+      db.prepare("UPDATE extension_history SET contract_entry_id = ? WHERE contract_entry_id = ?").run(current.id, id);
+      db.prepare("DELETE FROM contract_entries WHERE id = ?").run(id);
+    }
+    return true;
+  })();
+}
+
+/** Record that the network did not return an entry. Its last known TTL is kept. */
+export function markEntryMissing(db: Database.Database, entryId: number, ledger: number): void {
+  db.prepare(`
+    UPDATE contract_entries
+    SET missing_since_ledger = COALESCE(missing_since_ledger, ?), last_checked_at = datetime('now')
+    WHERE id = ?
+  `).run(ledger, entryId);
 }
 
 export function getEntriesForContract(db: Database.Database, contractId: string): ContractEntry[] {
@@ -344,17 +397,20 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
   extend_when_below_ledgers: number;
   keypair_public?: string;
   keypair_source?: string;
+  /** Fee ceiling per transaction. Omitted = preserve the existing value; null = remove it. */
   max_fee_stroops?: number | null;
   /** Daemon cycles ahead to project TTL crossing (issue #492). Omitted = preserve the existing value (0 for a new policy). */
   predictive_cycles?: number;
 }): void {
+  assertStorableKeySource(policy.keypair_source);
+
   db.transaction(() => {
-    // predictive_cycles is set independently via --predictive; callers updating
-    // other fields (e.g. --disable, --auto-extend) omit it and must not
-    // silently reset it back to 0.
+    // predictive_cycles and max_fee_stroops have their own flags; callers
+    // updating other fields (e.g. --disable, --auto-extend) omit them and must
+    // not silently reset them.
     const existing = db.prepare(
-      "SELECT predictive_cycles FROM extension_policies WHERE contract_id = ?",
-    ).get(policy.contract_id) as { predictive_cycles: number } | undefined;
+      "SELECT predictive_cycles, max_fee_stroops FROM extension_policies WHERE contract_id = ?",
+    ).get(policy.contract_id) as { predictive_cycles: number; max_fee_stroops: number | null } | undefined;
 
     const row = {
       contract_id: policy.contract_id,
@@ -363,7 +419,9 @@ export function upsertExtensionPolicy(db: Database.Database, policy: {
       extend_when_below_ledgers: policy.extend_when_below_ledgers,
       keypair_public: policy.keypair_public ?? null,
       keypair_source: policy.keypair_source ?? null,
-      max_fee_stroops: policy.max_fee_stroops ?? null,
+      max_fee_stroops: policy.max_fee_stroops === undefined
+        ? existing?.max_fee_stroops ?? null
+        : policy.max_fee_stroops,
       predictive_cycles: policy.predictive_cycles ?? existing?.predictive_cycles ?? 0,
     };
 
@@ -562,40 +620,48 @@ export function recordAlertFired(db: Database.Database, alert: {
   ttl_at_fire: number;
   channel_type?: string;
   channel_target?: string;
+  reason?: TTLAlertReason;
 }): void {
   db.prepare(`
-    INSERT INTO alerts_fired (alert_config_id, contract_entry_id, fired_at_ledger, ttl_at_fire, channel_type, channel_target)
-    VALUES (@alert_config_id, @contract_entry_id, @fired_at_ledger, @ttl_at_fire, @channel_type, @channel_target)
+    INSERT INTO alerts_fired (alert_config_id, contract_entry_id, fired_at_ledger, ttl_at_fire, channel_type, channel_target, reason)
+    VALUES (@alert_config_id, @contract_entry_id, @fired_at_ledger, @ttl_at_fire, @channel_type, @channel_target, @reason)
   `).run({
     ...alert,
     channel_type: alert.channel_type ?? null,
-    channel_target: alert.channel_target ?? null
+    channel_target: alert.channel_target ?? null,
+    reason: alert.reason ?? "low_ttl",
   });
 }
 
-export function hasUnresolvedAlert(db: Database.Database, alertConfigId: number, entryId: number): boolean {
-  const row = db.prepare(`
-    SELECT 1 FROM alerts_fired
+/** Whether an alert is open, optionally only counting the given reasons. */
+export function hasUnresolvedAlert(
+  db: Database.Database,
+  alertConfigId: number,
+  entryId: number,
+  reasons?: readonly TTLAlertReason[],
+): boolean {
+  const open = db.prepare(`
+    SELECT DISTINCT reason FROM alerts_fired
     WHERE alert_config_id = ? AND contract_entry_id = ? AND resolved = 0
-    LIMIT 1
-  `).get(alertConfigId, entryId) as { 1: number } | undefined;
-  return row !== undefined;
+  `).pluck().all(alertConfigId, entryId) as TTLAlertReason[];
+  return reasons ? open.some(reason => reasons.includes(reason)) : open.length > 0;
 }
 
-export function resolveAlerts(db: Database.Database, entryId: number, alertConfigId: number): number[] {
-  const rows = db.prepare(`
-    SELECT alert_config_id FROM alerts_fired
-    WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0
-  `).all(entryId, alertConfigId) as { alert_config_id: number }[];
-
-  if (rows.length > 0) {
-    db.prepare(`
-      UPDATE alerts_fired SET resolved = 1, resolved_at = datetime('now')
-      WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0
-    `).run(entryId, alertConfigId);
-  }
-
-  return rows.map(r => r.alert_config_id);
+/**
+ * Close the open alerts of one config for an entry, optionally only those with
+ * the given reasons. Returns the number of alert rows closed (one per target).
+ */
+export function resolveAlerts(
+  db: Database.Database,
+  entryId: number,
+  alertConfigId: number,
+  reasons?: readonly TTLAlertReason[],
+): number {
+  const filter = reasons ? ` AND reason IN (${reasons.map(() => "?").join(", ")})` : "";
+  return db.prepare(`
+    UPDATE alerts_fired SET resolved = 1, resolved_at = datetime('now')
+    WHERE contract_entry_id = ? AND alert_config_id = ? AND resolved = 0${filter}
+  `).run(entryId, alertConfigId, ...(reasons ?? [])).changes;
 }
 
 // ---------------------------- Database Access Functions For Other Schema: ExtensionRecord----------------------------
@@ -1076,11 +1142,12 @@ export function getFleetCostRollup(
  *
  * @param db - The SQLite database connection.
  * @param contractId - The contract to check.
- * @returns The number of extensions recorded in the last 60 minutes.
+ * @returns The number of transactions in the last 60 minutes. History has a row
+ *          per entry, so a transaction covering several entries counts once.
  */
 export function countExtensionsInLastHour(db: Database.Database, contractId: string): number {
     const row = db.prepare(`
-        SELECT COUNT(*) AS cnt
+        SELECT COUNT(DISTINCT tx_hash) AS cnt
         FROM extension_history
         WHERE contract_id = ?
           AND datetime(executed_at) >= datetime('now', '-1 hour')
@@ -1142,6 +1209,13 @@ export interface UndeliveredAlert {
     firedAtLedger: number;
     firedAt: string;
     retryCount: number;
+    reason: TTLAlertReason;
+    /** 1 when the problem ended before the alert could be delivered. */
+    resolved: number;
+    /** 1 when the alert is still relevant and was last attempted over an hour ago. */
+    slowRetryDue: number;
+    /** Remaining TTL at the last check, or null if never checked. */
+    currentTTL: number | null;
     /** HH:MM (24-hour) start of the quiet window, or null if not configured. */
     quietHoursStart: string | null;
     /** HH:MM (24-hour) end of the quiet window, or null if not configured. */
@@ -1150,13 +1224,19 @@ export interface UndeliveredAlert {
     quietHoursTimezone: string | null;
 }
 
-/** Maximum number of delivery attempts before giving up on an alert. */
+/**
+ * Delivery attempts made on consecutive cycles. After that an alert is retried
+ * hourly while its problem lasts, and given up once the problem is over.
+ */
 export const MAX_RETRY_COUNT = 5;
+
+const SLOW_RETRY_DUE = "(af.resolved = 0 AND af.last_attempt_at <= datetime('now', '-1 hour'))";
 
 /**
  * Return all undelivered (delivered = 0) alerts for the given network,
  * joining alerts_fired → alert_configs → contract_entries → contracts.
- * Alerts that have exceeded MAX_RETRY_COUNT are excluded.
+ * Alerts that have exceeded MAX_RETRY_COUNT are excluded unless an hourly retry
+ * is due.
  */
 export function getUndeliveredAlerts(
     db: Database.Database,
@@ -1181,6 +1261,10 @@ export function getUndeliveredAlerts(
             af.fired_at_ledger AS firedAtLedger,
             af.fired_at      AS firedAt,
             af.retry_count   AS retryCount,
+            af.reason        AS reason,
+            af.resolved      AS resolved,
+            COALESCE(${SLOW_RETRY_DUE}, 0) AS slowRetryDue,
+            ce.live_until_ledger - c.last_checked_ledger AS currentTTL,
             ac.quiet_hours_start    AS quietHoursStart,
             ac.quiet_hours_end      AS quietHoursEnd,
             ac.quiet_hours_timezone AS quietHoursTimezone
@@ -1189,7 +1273,7 @@ export function getUndeliveredAlerts(
         JOIN contract_entries ce ON ce.id = af.contract_entry_id
         JOIN contracts c       ON c.id  = ce.contract_id
         WHERE af.delivered = 0
-          AND af.retry_count < ?
+          AND (af.retry_count < ? OR ${SLOW_RETRY_DUE})
           AND c.network = ?
         ORDER BY af.fired_at ASC
     `).all(MAX_RETRY_COUNT, network) as UndeliveredAlert[];
@@ -1227,7 +1311,7 @@ export function countUndeliveredAlerts(
         JOIN contract_entries ce ON ce.id = af.contract_entry_id
         JOIN contracts c       ON c.id  = ce.contract_id
         WHERE af.delivered = 0
-          AND af.retry_count < ?
+          AND (af.retry_count < ? OR ${SLOW_RETRY_DUE})
           AND c.network = ?
     `).get(MAX_RETRY_COUNT, network) as { count: number };
 
@@ -1240,7 +1324,7 @@ export function countUndeliveredAlerts(
 export function incrementRetryCount(db: Database.Database, alertFiredId: number): void {
     db.prepare(`
         UPDATE alerts_fired
-        SET retry_count = retry_count + 1
+        SET retry_count = retry_count + 1, last_attempt_at = datetime('now')
         WHERE id = ?
     `).run(alertFiredId);
 }
@@ -1264,6 +1348,7 @@ export interface AlertHistoryRecord {
     delivered: number;
     deliveredAt: string | null;
     retryCount: number;
+    reason: TTLAlertReason;
 }
 
 export function getAlertHistory(db: Database.Database, contractId: string, limit?: number): AlertHistoryRecord[] {
@@ -1283,7 +1368,8 @@ export function getAlertHistory(db: Database.Database, contractId: string, limit
             af.resolved_at     AS resolvedAt,
             af.delivered        AS delivered,
             af.delivered_at    AS deliveredAt,
-            af.retry_count     AS retryCount
+            af.retry_count     AS retryCount,
+            af.reason          AS reason
         FROM alerts_fired af
         JOIN alert_configs ac  ON ac.id  = af.alert_config_id
         JOIN contract_entries ce ON ce.id = af.contract_entry_id
@@ -1380,6 +1466,8 @@ export function upsertChannelAccount(db: Database.Database, account: {
     keypair_source: string;
     network: string;
 }): void {
+    assertStorableKeySource(account.keypair_source);
+
     db.prepare(`
         INSERT INTO channel_accounts (public_key, keypair_source, network)
         VALUES (@public_key, @keypair_source, @network)
@@ -2109,76 +2197,4 @@ export function getDigestConfigs(
             `SELECT * FROM digest_configs WHERE network = ? AND enabled = 1 ORDER BY id ASC`,
         )
         .all(network) as DigestConfig[];
-}
-
-// ─── TTL Samples (issue #492 — predictive scheduling) ────────────────────────
-
-/**
- * Maximum number of TTL samples retained per contract entry.
- * Older samples beyond this limit are pruned on each insert.
- */
-export const MAX_TTL_SAMPLES = 10;
-
-export interface TTLSampleRow {
-    id: number;
-    entry_id: number;
-    sampledAtLedger: number;
-    liveUntilLedger: number;
-    recorded_at: string;
-}
-
-/**
- * Persist a single TTL reading for a contract entry.
- * Call `pruneOldTTLSamples` after inserting to keep the window bounded.
- */
-export function insertTTLSample(
-    db: Database.Database,
-    entryId: number,
-    sampledAtLedger: number,
-    liveUntilLedger: number,
-): void {
-    db.prepare(`
-        INSERT INTO ttl_samples (entry_id, sampled_at_ledger, live_until_ledger)
-        VALUES (?, ?, ?)
-    `).run(entryId, sampledAtLedger, liveUntilLedger);
-}
-
-/**
- * Return up to `limit` TTL samples for an entry, newest first.
- * Defaults to MAX_TTL_SAMPLES.
- */
-export function getTTLSamples(
-    db: Database.Database,
-    entryId: number,
-    limit = MAX_TTL_SAMPLES,
-): Array<{ sampledAtLedger: number; liveUntilLedger: number }> {
-    return db.prepare(`
-        SELECT sampled_at_ledger AS sampledAtLedger,
-               live_until_ledger AS liveUntilLedger
-        FROM ttl_samples
-        WHERE entry_id = ?
-        ORDER BY sampled_at_ledger DESC
-        LIMIT ?
-    `).all(entryId, limit) as Array<{ sampledAtLedger: number; liveUntilLedger: number }>;
-}
-
-/**
- * Delete samples beyond MAX_TTL_SAMPLES for the given entry, keeping the
- * newest MAX_TTL_SAMPLES rows.  Call this after every insert.
- */
-export function pruneOldTTLSamples(
-    db: Database.Database,
-    entryId: number,
-    keep = MAX_TTL_SAMPLES,
-): void {
-    db.prepare(`
-        DELETE FROM ttl_samples
-        WHERE entry_id = ?
-          AND id NOT IN (
-              SELECT id FROM ttl_samples
-              WHERE entry_id = ?
-              ORDER BY sampled_at_ledger DESC
-              LIMIT ?
-          )
-    `).run(entryId, entryId, keep);
 }
