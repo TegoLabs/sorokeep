@@ -5,6 +5,7 @@ import {
     insertContract,
     upsertEntry,
     markEntryMissing,
+    followContractWasm,
     getEntriesForContract,
     updateLastCheckedLedger,
     getContract,
@@ -172,6 +173,10 @@ export async function watchContract(db: Database.Database, options: WatchOptions
             poll_interval_seconds: pollIntervalSeconds ?? null,
         });
 
+        // Reuse the entry of earlier code instead of adding a second one.
+        const wasmKey = instanceEntry.wasmHash ? wasmCodeKeyXdr(instanceEntry.wasmHash) : null;
+        if (wasmKey) followContractWasm(db, contractId, instanceEntry.wasmHash!, wasmKey);
+
         // Store Instance Entry
         upsertEntry(db, {
             contract_id: contractId,
@@ -211,11 +216,8 @@ export async function watchContract(db: Database.Database, options: WatchOptions
 
         // Entries that should exist but were not returned are watched all the
         // same, so the monitor alerts on them instead of nobody finding out.
-        const wasmKey = !wasmEntry && !options.noIntrospection && instanceEntry.wasmHash
-            ? wasmCodeKeyXdr(instanceEntry.wasmHash)
-            : null;
         const absent = [
-            ...(wasmKey ? [{ key: wasmKey, type: "wasm", label: "WASM Code", source: "deterministic" }] : []),
+            ...(wasmKey && !wasmEntry && !options.noIntrospection ? [{ key: wasmKey, type: "wasm", label: "WASM Code", source: "deterministic" }] : []),
             ...missingStorageKeys.map(key => ({ key, type: "persistent", label: "Manual Storage Entry", source: "manual" })),
         ];
         for (const { key, type, label, source } of absent) {

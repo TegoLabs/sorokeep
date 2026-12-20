@@ -4,6 +4,7 @@ import {
     getEntriesForContract,
     upsertEntry,
     markEntryMissing,
+    followContractWasm,
     updateLastCheckedLedger,
     getAlertConfigsForContract,
     hasUnresolvedAlert,
@@ -26,6 +27,7 @@ import { computeDecayRate, projectCrossingLedger } from "./predictive.js";
 import { getLogger } from "../logging/index.js";
 import { getTracer, endSpan } from "../observability/tracing.js";
 import type { Span } from "@opentelemetry/api";
+import { wasmCodeKeyXdr } from "../utils/ledgerKeys.js";
 import { ledgersToMilliseconds } from "../utils/ledger.js";
 
 const logger = getLogger().child({ component: "MonitorCycle" });
@@ -58,6 +60,8 @@ export interface MonitorCycleResult {
     entriesExpired: number;
     /** Entries the network no longer returns although their TTL should still be running. */
     entriesMissing: number;
+    /** Contracts found running different code than last time. */
+    contractsUpgraded: number;
     /** Number of previously-open alerts that were resolved because TTL recovered. */
     alertsResolved: number;
     /** Total ledger entries extended by the auto-extension phase this cycle. */
@@ -113,6 +117,7 @@ export async function runMonitorCycle(
         thresholdsCrossed: 0,
         entriesExpired: 0,
         entriesMissing: 0,
+        contractsUpgraded: 0,
         alertsResolved: 0,
         extensionsTriggered: 0,
         extensionErrors: [],
@@ -205,7 +210,7 @@ async function processContract(
     result: MonitorCycleResult,
 ): Promise<void> {
     const contractId = contract.id;
-    const entries = getEntriesForContract(db, contractId);
+    let entries = getEntriesForContract(db, contractId);
 
     // If this contract has no tracked entries there is nothing to do.
     // We skip the RPC call entirely to avoid unnecessary network traffic.
@@ -215,8 +220,18 @@ async function processContract(
     }
 
     // 2. One batched RPC call for all entry keys of this contract.
-    const entryKeyXdrs = entries.map(e => e.entry_key_xdr);
-    const rpcResult = await client.getEntryTTLs(entryKeyXdrs);
+    let rpcResult = await client.getEntryTTLs(entries.map(e => e.entry_key_xdr));
+
+    // Follow a contract upgrade before judging any entry.
+    const instanceKey = entries.find(e => e.entry_type === "instance")?.entry_key_xdr;
+    const wasmHash = rpcResult.entries.find(e => e.entryKeyXdr === instanceKey)?.wasmHash;
+    const wasmKey = wasmHash ? wasmCodeKeyXdr(wasmHash) : null;
+    if (wasmHash && wasmKey && followContractWasm(db, contractId, wasmHash, wasmKey)) {
+        logger.warn(`Contract ${contractId} now runs WASM ${wasmHash}; watching that instead of its previous code`);
+        result.contractsUpgraded++;
+        entries = getEntriesForContract(db, contractId);
+        rpcResult = await client.getEntryTTLs(entries.map(e => e.entry_key_xdr));
+    }
 
     // 3. Update last_checked_ledger with the ledger that backed this RPC response.
     updateLastCheckedLedger(db, contractId, rpcResult.latestLedger);

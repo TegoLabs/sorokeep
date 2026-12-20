@@ -337,6 +337,46 @@ export function upsertEntry(db: Database.Database, entry: {
   });
 }
 
+/**
+ * Point a contract's WASM entry at the code it runs now. Contracts can be
+ * upgraded, and watching the old code would keep paying for it while the code
+ * in use expires unnoticed. History stays attached to the entry.
+ *
+ * Returns true if the tracked entries changed. Contracts watched without their
+ * WASM are left that way.
+ */
+export function followContractWasm(
+  db: Database.Database,
+  contractId: string,
+  wasmHash: string,
+  wasmKeyXdr: string,
+): boolean {
+  return db.transaction(() => {
+    db.prepare("UPDATE contracts SET wasm_hash = ? WHERE id = ?").run(wasmHash, contractId);
+
+    const entries = getEntriesForContract(db, contractId);
+    const stale = entries.filter(e => e.entry_type === "wasm" && e.entry_key_xdr !== wasmKeyXdr);
+    if (stale.length === 0) return false;
+
+    let current = entries.find(e => e.entry_key_xdr === wasmKeyXdr);
+    if (!current) {
+      current = stale.shift()!;
+      db.prepare(`
+        UPDATE contract_entries
+        SET entry_key_xdr = ?, live_until_ledger = NULL, last_modified_ledger = NULL, missing_since_ledger = NULL
+        WHERE id = ?
+      `).run(wasmKeyXdr, current.id);
+      db.prepare("DELETE FROM ttl_samples WHERE entry_id = ?").run(current.id);
+    }
+    // Earlier versions added a second entry when an upgraded contract was watched again.
+    for (const { id } of stale) {
+      db.prepare("UPDATE extension_history SET contract_entry_id = ? WHERE contract_entry_id = ?").run(current.id, id);
+      db.prepare("DELETE FROM contract_entries WHERE id = ?").run(id);
+    }
+    return true;
+  })();
+}
+
 /** Record that the network did not return an entry. Its last known TTL is kept. */
 export function markEntryMissing(db: Database.Database, entryId: number, ledger: number): void {
   db.prepare(`

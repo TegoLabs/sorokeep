@@ -238,6 +238,8 @@ export interface SorokeepLedgerEntryResult {
     liveUntilLedgerSeq: number;
     lastModifiedLedgerSeq: number;
     remainingTTL: number;
+    /** Hash of the code a contract runs. Only set by getEntryTTLs, on contract instances that run WASM. */
+    wasmHash?: string | null;
 }
 
 export interface ContractInstanceResult extends SorokeepLedgerEntryResult {
@@ -441,6 +443,23 @@ function isFailoverEligible(error: unknown): boolean {
     const status = err?.response?.status;
     if (status === 429 || (typeof status === "number" && status >= 500 && status < 600)) return true;
     return isNetworkError(error);
+}
+
+/** Hash of the WASM a contract instance runs, or undefined for any other ledger entry. */
+function instanceWasmHash(entry: rpc.Api.LedgerEntryResult): string | undefined {
+    try {
+        if (entry.val.switch().name !== "contractData") return undefined;
+        const value = entry.val.contractData().val();
+        if (value.switch().name !== "scvContractInstance") return undefined;
+        const executable = value.instance().executable();
+        return executable.switch().name === "contractExecutableWasm"
+            ? executable.wasmHash().toString("hex")
+            : undefined;
+    } catch (error) {
+        // Its TTL is still readable, and that must not be lost over this.
+        logger.warn("Could not read which code a contract runs", error);
+        return undefined;
+    }
 }
 
 /** The RPC refuses getLedgerEntries requests with more keys than this. */
@@ -718,7 +737,9 @@ export class StellarRpcClient {
             const liveUntilLedgerSeq = entry.liveUntilLedgerSeq ?? 0;
             const lastModifiedLedgerSeq = entry.lastModifiedLedgerSeq ?? 0;
             const keyXdr = entry.key.toXDR("base64");
+            const wasmHash = instanceWasmHash(entry);
             return {
+                ...(wasmHash && { wasmHash }),
                 entryKeyXdr: requested.get(keyXdr) ?? keyXdr,
                 latestLedger,
                 liveUntilLedgerSeq,

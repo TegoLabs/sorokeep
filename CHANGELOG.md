@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- A contract upgrade is followed: the daemon watches and extends the code the contract runs now. It kept paying for the old code and never watched the new code
 - An alert that cannot be delivered is retried hourly while its problem lasts; it was dropped after five attempts (about 25 minutes)
 - Running `watch` again no longer erases the contract's name and tags or lifts a pause
 - A fee is tracked when the connection drops while sending a transaction, and no fee is counted when the network is too busy to accept one

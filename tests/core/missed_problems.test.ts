@@ -8,10 +8,12 @@ import {
     getUndeliveredAlerts,
     insertAlertConfig,
     insertContract,
+    recordExtension,
     upsertEntry,
 } from "../../src/db/repositories.js";
 import { runMonitorCycle } from "../../src/core/monitor.js";
 import { getContractStatus } from "../../src/core/status.js";
+import { wasmCodeKeyXdr } from "../../src/utils/ledgerKeys.js";
 import { buildAlertEvent, ttlAlertSummary, ttlAlertTitle } from "../../src/alerts/types.js";
 
 const { getEntryTTLs, deliverSingleAlert } = vi.hoisted(() => ({
@@ -177,6 +179,36 @@ describe("problems that must never pass silently", () => {
         await deliverPendingAlerts(db, "testnet", { webhook: { send } });
         await deliverPendingAlerts(db, "testnet", { webhook: { send } });
         expect(send).toHaveBeenCalledTimes(7);
+    });
+
+    it("watches the new code after a contract is upgraded, keeping the history", async () => {
+        const [oldHash, newHash] = ["aa".repeat(32), "bb".repeat(32)];
+        const [oldKey, newKey] = [wasmCodeKeyXdr(oldHash)!, wasmCodeKeyXdr(newHash)!];
+        seed(LEDGER + 9000);
+        const addWasm = (key: string) => {
+            upsertEntry(db, { contract_id: ID, entry_key_xdr: key, entry_type: "wasm", live_until_ledger: LEDGER - 5 });
+            const id = getEntriesForContract(db, ID).find(e => e.entry_key_xdr === key)!.id;
+            recordExtension(db, {
+                contract_id: ID, contract_entry_id: id, old_ttl_ledgers: 1, new_ttl_ledgers: 2,
+                tx_hash: key, cost_xlm: 1, executed_at_ledger: 1,
+            });
+        };
+        // Two stale rows: earlier versions added one per watch of an upgraded contract.
+        addWasm(oldKey);
+        addWasm(wasmCodeKeyXdr("cc".repeat(32))!);
+
+        const instance = { ...live(9000), wasmHash: newHash };
+        getEntryTTLs.mockResolvedValueOnce({ latestLedger: LEDGER, entries: [instance] });
+        const result = await cycle(instance, live(100, newKey));
+
+        expect(result.contractsUpgraded).toBe(1);
+        expect(getEntryTTLs).toHaveBeenLastCalledWith(expect.arrayContaining(["k", newKey]));
+        expect(getEntriesForContract(db, ID).filter(e => e.entry_type === "wasm"))
+            .toMatchObject([{ entry_key_xdr: newKey, live_until_ledger: LEDGER + 100 }]);
+        expect(reasons()).toEqual(["low_ttl"]);
+        expect(db.prepare("SELECT SUM(cost_xlm) FROM extension_history").pluck().get()).toBe(2);
+
+        expect((await cycle(instance, live(99, newKey))).contractsUpgraded).toBe(0);
     });
 
     it("says what is wrong in the alert text", () => {

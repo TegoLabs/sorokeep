@@ -116,6 +116,9 @@ export function registerDaemonCommand(program: Command): void {
                         if (result.extensionsTriggered > 0) {
                             parts.push(chalk.green(`${result.extensionsTriggered} extended`));
                         }
+                        if (result.contractsUpgraded > 0) {
+                            parts.push(chalk.yellow(`${result.contractsUpgraded} contract(s) running new code`));
+                        }
                         if (result.entriesExpired > 0) {
                             parts.push(chalk.red(`${result.entriesExpired} EXPIRED`));
                         }
