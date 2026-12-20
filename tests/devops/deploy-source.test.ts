@@ -23,6 +23,20 @@ describe("cloud deployment templates", () => {
         expect(pulumiRef).toBe(tfRef);
     });
 
+    it("both run the same setup script", () => {
+        // Same steps, with each tool's own name for a value.
+        const steps = (script: string) => script.replace(/"\$\{\w+\}(=\$SECRET_VALUE)?"/g, '"VALUE$1"').trim();
+        const pulumiScript = pulumi.slice(pulumi.indexOf("#!/bin/bash"), pulumi.indexOf("`);\n", pulumi.indexOf("#!/bin/bash")));
+        expect(steps(pulumiScript)).toBe(steps(terraformScript));
+    });
+
+    it("both replace the server for a new version and keep the database on its own disk", () => {
+        expect(terraformMain).toMatch(/user_data_replace_on_change\s*= true/);
+        expect(terraformMain).toContain('resource "aws_ebs_volume" "data"');
+        expect(pulumi).toContain("userDataReplaceOnChange: true");
+        expect(pulumi).toContain("new aws.ebs.Volume(");
+    });
+
     it("neither opens inbound access to the internet", () => {
         const tfIngress = terraformMain.match(/"?ingress"? \{[\s\S]*?\n {2}\}/)?.[0];
         const pulumiIngress = pulumi.match(/ingress:[\s\S]*?\[\],/)?.[0];

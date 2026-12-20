@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Terraform and Pulumi servers can be opened with `aws ssm start-session`. There was no way in to add a contract
+- `daemon --metrics-host`, so that metrics can be scraped from outside a container
 - Alerts when a watched entry expires (even if a low-TTL alert is already open), is not found on the network, or could not be checked for over an hour. Alert events carry a `reason`: `low_ttl`, `expired`, `missing` or `unchecked`
 - `status` shows entries that are not found, and the daemon summary shows extended, expired and not-found entries
 - MCP server permission modes: `mcp.mode` config option, defaulting to `read-only`, which refuses tools not tagged read-only
@@ -25,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terraform and Pulumi templates build a pinned commit of the official repository (previously a third-party fork), and leave SSH closed by default
 
 ### Changed
+- **Terraform and Pulumi: run `sorokeep db export` on your server and keep the file before applying this version.** It replaces the server, and the database was on it. From now on the database has its own disk and survives, and a new `sorokeep_ref` really is deployed; earlier it had no effect on a running server
+- Slack alerts require an incoming webhook URL. The documented `slackToken` and `SOROKEEP_SLACK_TOKEN` were never used, and channel names such as `#alerts` were accepted but could not be delivered to
+- `docker compose up` runs the daemon for testnet and reads keys and tokens from `.env`; the private network moved to `docker-compose.devnet.yaml`. Prometheus and Grafana listen on 127.0.0.1 only
 - `history`, `resources` and resource alerts (`--cpu-limit`, `--mem-limit`) are hidden: nothing records the data they need yet. Adding a resource alert says that it will not fire
 - Upgrade stellar-sdk to 16.4.1: earlier versions cannot decode protocol 30, which testnet and mainnet now run
 - Budgets run per calendar month (UTC) everywhere; `budget status` and the budget metric previously used the last 30 days
@@ -36,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Consolidate publish into release workflow
 
 ### Fixed
+- Terraform and Pulumi on Ubuntu 24.04: setup stopped at a package that no longer exists, before installing sorokeep
+- With several RPC endpoints configured, an unclear answer to a submitted transaction could lead to a second one, paid for twice. The original is now looked up first
+- Fees are no longer counted against a budget when the RPC refused the transaction or it expired unused, and are counted when a manual extension or restore never reports its result
+- A restore that was paid for is no longer reported as failed because reading the new TTL failed
+- An entry that was restored only briefly alerts again when it expires again
+- Telegram alerts for expired entries: Telegram rejected every one of them
+- PagerDuty and Opsgenie incidents are closed when a contract is upgraded, and when a monitoring outage ends while the TTL is low
+- A budget alert that could not be delivered is sent again on the next cycle
+- Restoring a backup from an earlier version keeps budget pools and digest settings that the backup does not contain
+- `rpcUrl` in the config file applies to every command and to the daemon, for the configured network. Only `watch --config` used it
+- The Docker image builds again: it has not since October 2026
 - An RPC endpoint, alert channel or Vault server that accepts a connection but never answers is given up on after 20 to 30 seconds. One such request stopped the daemon for good, with no error
 - `guard --predictive` extends early as documented, and `status` predicts when an entry reaches its threshold. Neither ever did anything
 - `budget status` shows small amounts instead of rounding them to 0.00

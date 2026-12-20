@@ -21,6 +21,18 @@ variable "instance_type" {
   default     = "t3.micro"
 }
 
+variable "availability_zone" {
+  description = "Zone for the server and its data disk (default: zone a of aws_region)"
+  type        = string
+  default     = ""
+}
+
+variable "data_volume_size" {
+  description = "Size of the disk that holds the database, in GiB"
+  type        = number
+  default     = 2
+}
+
 variable "network" {
   description = "Soroban network to monitor"
   type        = string

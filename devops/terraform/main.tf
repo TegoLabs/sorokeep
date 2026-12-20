@@ -38,8 +38,7 @@ resource "aws_security_group" "sorokeep_sg" {
 }
 
 resource "aws_iam_role" "sorokeep_role" {
-  count = var.aws_secrets_manager_arn != "" ? 1 : 0
-  name  = "sorokeep-daemon-role"
+  name = "sorokeep-daemon-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -53,10 +52,16 @@ resource "aws_iam_role" "sorokeep_role" {
   })
 }
 
+# Lets you open a shell with `aws ssm start-session`, without SSH.
+resource "aws_iam_role_policy_attachment" "ssm" {
+  role       = aws_iam_role.sorokeep_role.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
 resource "aws_iam_role_policy" "secrets_manager_policy" {
   count  = var.aws_secrets_manager_arn != "" ? 1 : 0
   name   = "sorokeep-secrets-policy"
-  role   = aws_iam_role.sorokeep_role[0].id
+  role   = aws_iam_role.sorokeep_role.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -70,17 +75,42 @@ resource "aws_iam_role_policy" "secrets_manager_policy" {
 }
 
 resource "aws_iam_instance_profile" "sorokeep_profile" {
-  count = var.aws_secrets_manager_arn != "" ? 1 : 0
-  name  = "sorokeep-daemon-profile"
-  role  = aws_iam_role.sorokeep_role[0].name
+  name = "sorokeep-daemon-profile"
+  role = aws_iam_role.sorokeep_role.name
+}
+
+locals {
+  availability_zone = var.availability_zone != "" ? var.availability_zone : "${var.aws_region}a"
+}
+
+resource "aws_ebs_volume" "data" {
+  availability_zone = local.availability_zone
+  size              = var.data_volume_size
+  type              = "gp3"
+  encrypted         = true
+
+  tags = {
+    Name = "sorokeep-data"
+  }
+}
+
+resource "aws_volume_attachment" "data" {
+  device_name                    = "/dev/sdf"
+  volume_id                      = aws_ebs_volume.data.id
+  instance_id                    = aws_instance.sorokeep_daemon.id
+  stop_instance_before_detaching = true
 }
 
 resource "aws_instance" "sorokeep_daemon" {
   ami           = var.ami_id
   instance_type = var.instance_type
 
-  iam_instance_profile   = var.aws_secrets_manager_arn != "" ? aws_iam_instance_profile.sorokeep_profile[0].name : null
+  iam_instance_profile   = aws_iam_instance_profile.sorokeep_profile.name
   vpc_security_group_ids = [aws_security_group.sorokeep_sg.id]
+  availability_zone      = local.availability_zone
+
+  # The script runs on first boot only, so a new version needs a new server.
+  user_data_replace_on_change = true
 
   user_data = templatefile("${path.module}/user_data.sh.tpl", {
     network                 = var.network
@@ -89,6 +119,7 @@ resource "aws_instance" "sorokeep_daemon" {
     secret_key_env          = var.secret_key_env
     aws_secrets_manager_arn = var.aws_secrets_manager_arn
     sorokeep_ref            = var.sorokeep_ref
+    data_volume_id          = aws_ebs_volume.data.id
   })
 
   tags = {
