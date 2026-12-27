@@ -40,7 +40,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Install Pulumi
-        uses: pulumi/actions@v6
+        uses: pulumi/actions@v7
 
       - name: A new version replaces the server and keeps its data disk
         env:
